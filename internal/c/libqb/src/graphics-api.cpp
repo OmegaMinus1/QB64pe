@@ -26,6 +26,15 @@ std::vector<GraphicsApi> GraphicsApi_GetCandidates() {
 #else
         libqb_log_warn("Vulkan was requested, but is not supported on this system yet");
 #endif
+    } else if (requested == "metal") {
+#ifdef QB64_MACOSX
+        if (program_uses_opengl)
+            libqb_log_warn("Metal was requested, but this program uses OpenGL commands");
+        else
+            candidates.push_back(GraphicsApi::Metal);
+#else
+        libqb_log_warn("Metal was requested, but only exists on macOS");
+#endif
     } else if (!requested.empty() && requested != "opengl") {
         libqb_log_warn("Unknown value for QB64PE_RENDERER: '%s'", requested.c_str());
     }
@@ -43,5 +52,12 @@ void GraphicsApi_SetActive(GraphicsApi api) {
 }
 
 const char *GraphicsApi_GetName(GraphicsApi api) {
-    return api == GraphicsApi::Vulkan ? "Vulkan" : "OpenGL";
+    switch (api) {
+    case GraphicsApi::Vulkan:
+        return "Vulkan";
+    case GraphicsApi::Metal:
+        return "Metal";
+    default:
+        return "OpenGL";
+    }
 }

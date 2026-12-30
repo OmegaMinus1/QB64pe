@@ -3,8 +3,8 @@
 //
 // glut-emu.cpp owns the window and its events, and uses this for everything which depends on the graphics API: preparing
 // the window for it, selecting what is drawn to, and showing finished frames. The drawing itself is done by the
-// matching Renderer (renderer.h). There are implementations using OpenGL (window-surface-gl.cpp) and Vulkan
-// (window-surface-vk.cpp).
+// matching Renderer (renderer.h). There are implementations using OpenGL (window-surface-gl.cpp), Vulkan
+// (window-surface-vk.cpp) and Metal (window-surface-mtl.mm).
 //
 // All functions must be called on the thread owning the window.
 //----------------------------------------------------------------------------------------------------------------------

@@ -2,8 +2,8 @@
 // Drawing interface between libqb and a graphics API
 //
 // libqb.cpp decides what is drawn, tracks which modes are active and only calls this when something has to change.
-// Everything specific to a graphics API belongs in an implementation of this interface. There are two of them, using
-// OpenGL (renderer-gl.cpp) and Vulkan (renderer-vk.cpp). See graphics-api.h for which one is used.
+// Everything specific to a graphics API belongs in an implementation of this interface. These use OpenGL
+// (renderer-gl.cpp), Vulkan (renderer-vk.cpp) and Metal (renderer-mtl.mm). See graphics-api.h for which one is used.
 //
 // - All functions must be called on the thread owning the window, after the window was created.
 // - Handles are never 0, except where noted.

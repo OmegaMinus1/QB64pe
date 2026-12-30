@@ -1,15 +1,15 @@
 //----------------------------------------------------------------------------------------------------------------------
 // Selects the graphics API used for drawing
 //
-// OpenGL is the default. The environment variable QB64PE_RENDERER=vulkan asks for Vulkan, which falls back to OpenGL if
-// it is not available. Programs using SUB _GL always use OpenGL.
+// OpenGL is the default. The environment variable QB64PE_RENDERER asks for something else: 'vulkan' on Windows, or 'metal'
+// on macOS. OpenGL is used if this is not available. Programs using SUB _GL always use OpenGL.
 //----------------------------------------------------------------------------------------------------------------------
 
 #pragma once
 
 #include <vector>
 
-enum class GraphicsApi { OpenGL, Vulkan };
+enum class GraphicsApi { OpenGL, Vulkan, Metal };
 
 // The APIs to try, best first. The last one is always OpenGL.
 std::vector<GraphicsApi> GraphicsApi_GetCandidates();
