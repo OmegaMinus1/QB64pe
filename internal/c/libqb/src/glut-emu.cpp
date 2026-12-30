@@ -11,23 +11,17 @@
 #include "mutex.h"
 
 #include "glut-emu.h"
+#include "window-surface.h"
 #if defined(QB64_WINDOWS)
 #    define GLFW_EXPOSE_NATIVE_WIN32
-#    define GLFW_EXPOSE_NATIVE_WGL
 #elif defined(QB64_MACOSX)
 #    define GLFW_EXPOSE_NATIVE_COCOA
-#    define GLFW_EXPOSE_NATIVE_NSGL
 #elif defined(QB64_LINUX)
 #    include <X11/XKBlib.h>
 #    include <X11/Xatom.h>
 #    define GLFW_EXPOSE_NATIVE_X11
-#    define GLFW_EXPOSE_NATIVE_GLX
 #endif
 #include <GLFW/glfw3native.h>
-
-#if defined(QB64_WINDOWS)
-#    include "win-wgl-surface.h"
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -508,53 +502,34 @@ class GLUTEmu {
             libqb_log_error("Window already created, cannot create another window");
         } else {
             if (std::this_thread::get_id() == mainThreadId) {
+                surface->SetWindowHints();
                 window = glfwCreateWindow(width, height, windowTitle.empty() ? "Untitled" : windowTitle.c_str(), nullptr, nullptr);
                 if (window != nullptr) {
                     glfwSetWindowUserPointer(window, this);
-                    glfwMakeContextCurrent(window);
 
 #if defined(QB64_WINDOWS)
-                    // Keep the PR #785 drawable separate from GLFW's top-level HWND and HGLRC.
-                    // In a native move/size loop the child or subclass can repaint a cached frame.
-                    if (!winSurface.Create(
-                            window,
-                            [](GLFWwindow *win) {
-                                auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
-                                instance->WindowRefresh(true);
-                            },
-                            [](GLFWwindow *win, bool beginning) {
-                                auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
-                                instance->HandleWinDpiChange(beginning);
-                            },
-                            [](GLFWwindow *win, MINMAXINFO &limits) {
-                                auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
-                                instance->AdjustWinTrackingLimits(limits);
-                            })) {
-                        glfwDestroyWindow(window);
-                        window = nullptr;
-                        return false;
-                    }
-#endif
-
-                    auto version = gladLoadGL(glfwGetProcAddress);
-                    if (version == 0) {
-                        libqb_log_error("Failed to initialize OpenGL context");
-#if defined(QB64_WINDOWS)
-                        winSurface.Destroy();
+                    const WindowSurface::Events events = {
+                        [](GLFWwindow *win) {
+                            auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
+                            instance->WindowRefresh(true);
+                        },
+                        [](GLFWwindow *win, bool beginning) {
+                            auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
+                            instance->HandleWinDpiChange(beginning);
+                        },
+                        [](GLFWwindow *win, MINMAXINFO &limits) {
+                            auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
+                            instance->AdjustWinTrackingLimits(limits);
+                        },
+                    };
+                    if (!surface->Create(window, events)) {
+#else
+                    if (!surface->Create(window)) {
 #endif
                         glfwDestroyWindow(window);
                         window = nullptr;
                         return false;
                     }
-
-                    libqb_log_trace("GLAD %s initialized", GLAD_GENERATOR_VERSION);
-                    libqb_log_trace("GLAD loaded with OpenGL %d.%d", GLAD_VERSION_MAJOR(version), GLAD_VERSION_MINOR(version));
-                    libqb_log_trace("OpenGL renderer: %s", glGetString(GL_RENDERER));
-                    libqb_log_trace("OpenGL vendor: %s", glGetString(GL_VENDOR));
-                    libqb_log_trace("OpenGL version: %s", glGetString(GL_VERSION));
-                    libqb_log_trace("OpenGL shading language version: %s", glGetString(GL_SHADING_LANGUAGE_VERSION));
-
-                    glfwSwapInterval(1);
 
                     // The window and framebuffer callbacks report different units.
                     // Capture both before exposing metrics to libqb for the first time.
@@ -1174,7 +1149,7 @@ class GLUTEmu {
 #endif
             };
 #if defined(QB64_WINDOWS)
-            if (usesDpiScaledClient && winSurface.Active() && !winProgramResizeActive && !winDpiChangeDepth && !glfwGetWindowMonitor(window) &&
+            if (usesDpiScaledClient && surface->HasChildWindow() && !winProgramResizeActive && !winDpiChangeDepth && !glfwGetWindowMonitor(window) &&
                 glfwGetWindowAttrib(window, GLFW_MAXIMIZED) != GLFW_TRUE && glfwGetWindowAttrib(window, GLFW_ICONIFIED) != GLFW_TRUE) {
                 // A programmatic resize can cross a monitor boundary before
                 // Win32 sends WM_DPICHANGED. An intermediate WM_SIZE already
@@ -1212,7 +1187,7 @@ class GLUTEmu {
                 winProgramResizeDpiChanged = false;
                 SyncWinDpiSize();
                 if (isWindowRefreshPending)
-                    winSurface.RequestRefresh();
+                    surface->RequestRefresh();
             } else
 #endif
             {
@@ -1393,15 +1368,7 @@ class GLUTEmu {
 
     void WindowSwapBuffers() const {
         if (window != nullptr) {
-#if defined(QB64_WINDOWS)
-            // GLFW's unmodified swap function targets its parent DC. Present
-            // the drawable actually used for rendering when libqb owns one.
-            if (winSurface.Active()) {
-                winSurface.Swap();
-                return;
-            }
-#endif
-            glfwSwapBuffers(window);
+            surface->Present();
         } else {
             libqb_log_error("Window not created, cannot swap buffers");
         }
@@ -1427,7 +1394,7 @@ class GLUTEmu {
             return;
         }
 #if defined(QB64_WINDOWS)
-        if (!winSurface.Bind())
+        if (!surface->Bind())
             return;
 #endif
         isWindowRefreshing = true;
@@ -1438,7 +1405,7 @@ class GLUTEmu {
         isWindowRefreshing = false;
 #if defined(QB64_WINDOWS)
         if (isWindowRefreshPending)
-            winSurface.RequestRefresh();
+            surface->RequestRefresh();
 #endif
     }
 
@@ -1882,20 +1849,10 @@ class GLUTEmu {
 #endif
 
             case 2:
-#if defined(QB64_WINDOWS)
-                return reinterpret_cast<const void *>(glfwGetWGLContext(window));
-#elif defined(QB64_MACOSX)
-                return reinterpret_cast<const void *>(glfwGetNSGLContext(window));
-#else
-                return reinterpret_cast<const void *>(glfwGetGLXContext(window));
-#endif
+                return surface->GetNativeContext();
 
             case 3:
-#if defined(QB64_LINUX)
-                return reinterpret_cast<const void *>(glfwGetGLXWindow(window));
-#else
-                return nullptr;
-#endif
+                return surface->GetNativeDrawable();
 
             default:
 #if defined(QB64_WINDOWS)
@@ -2366,9 +2323,9 @@ class GLUTEmu {
 
                         if (windowIdleFunction != nullptr) {
 #if defined(QB64_WINDOWS)
-                            // Native interop may have rebound the HGLRC. Select
+                            // Native interop may have rebound the context. Select
                             // our drawable before any frame rendering begins.
-                            if (!winSurface.Bind()) {
+                            if (!surface->Bind()) {
                                 glfwWaitEventsTimeout(0.01);
                                 continue;
                             }
@@ -2475,11 +2432,7 @@ class GLUTEmu {
         }
 
         if (window != nullptr) {
-#if defined(QB64_WINDOWS)
-            // Detach the subclass and unbind/release the child DC while the
-            // GLFW parent/context are still alive. GLFW destroys its HGLRC.
-            winSurface.Destroy();
-#endif
+            surface->Destroy();
             glfwDestroyWindow(window);
             window = nullptr;
             libqb_log_trace("Window closed");
@@ -2672,7 +2625,7 @@ class GLUTEmu {
         if (!winProgramResizeActive) {
             SyncWinDpiSize();
             if (isWindowRefreshPending)
-                winSurface.RequestRefresh();
+                surface->RequestRefresh();
         }
     }
 
@@ -2681,8 +2634,8 @@ class GLUTEmu {
             return; // A nested WM_SIZE/content-scale callback is not the final geometry.
         if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) == GLFW_TRUE)
             return; // Keep the last usable geometry while minimized.
-        if (!winSurface.Resize()) {
-            libqb_log_error("Windows WGL surface: cannot synchronize the drawable");
+        if (!surface->Resize()) {
+            libqb_log_error("Windows surface: cannot synchronize the drawable");
             // Track the GLFW geometry even if resizing the child failed. A
             // later notification can retry resizing the drawable.
         }
@@ -2741,7 +2694,7 @@ class GLUTEmu {
         if ((framebufferChanged || scaleChanged || modeChanged) && windowFramebufferResizedFunction)
             windowFramebufferResizedFunction(fbWidth, fbHeight);
         if (windowChanged || framebufferChanged || scaleChanged || modeChanged)
-            winSurface.RequestRefresh();
+            surface->RequestRefresh();
     }
 #endif
 
@@ -3206,8 +3159,8 @@ class GLUTEmu {
     // GLFW_TODO: we will need to move all of these to an std::vector or similar if we want to support multiple windows in the future
     GLFWmonitor *monitor = nullptr; // current monitor
     GLFWwindow *window = nullptr;   // current window
+    const std::unique_ptr<WindowSurface> surface = WindowSurface_New(); // graphics API of the current window
 #if defined(QB64_WINDOWS)
-    WinWglSurface winSurface;                                // libqb owns the drawable, GLFW owns the context
     int nativeWindowWidth = 0, nativeWindowHeight = 0;       // last Win32 client pixels
     bool metricsFullscreen = false;                          // units used by cached Win32 geometry
     unsigned int winDpiChangeDepth = 0;                      // owner-thread WM_DPICHANGED transaction

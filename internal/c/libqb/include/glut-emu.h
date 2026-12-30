@@ -5,8 +5,7 @@
 
 #pragma once
 
-#include <glad/gl.h>
-
+#define GLFW_INCLUDE_NONE // the window layer must not depend on a graphics API
 #include <GLFW/glfw3.h>
 
 #include <cstdint>
