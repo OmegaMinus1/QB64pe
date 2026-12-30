@@ -385,7 +385,7 @@ class RendererGL final : public Renderer {
     bool framebufferobjects_supported = false;
 };
 
-Renderer &Renderer_Get() {
+Renderer &Renderer_GetOpenGL() {
     static RendererGL renderer;
     return renderer;
 }

@@ -45,6 +45,12 @@ This is always used unless you use `$CONSOLE:ONLY`.
 | :------ | :-----: | :----------- | :------- |
 | GLFW | zlib | license_glfw.txt | internal/c/parts/core/glfw/ |
 
+The headers of Vulkan are used to build the display support on Windows. They only contain declarations, nothing of them is compiled into your program.
+
+| Headers | License | License file | Location |
+| :------ | :-----: | :----------- | :------- |
+| Vulkan headers | MIT or Apache License v2 | license_vulkan-headers.txt | internal/c/parts/core/vulkan/ |
+
 ## Image Support
 
 These libraries are pulled in if `_LOADIMAGE()` or `_SAVEIMAGE()` functionality is used.

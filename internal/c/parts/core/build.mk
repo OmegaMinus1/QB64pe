@@ -5,6 +5,9 @@
 # GLAD can be updated simply by copying the generated files into the "glad" directory.
 # Make sure to copy both the "include" and "src" directories.
 
+# The Vulkan headers are from https://github.com/KhronosGroup/Vulkan-Headers. Only vulkan_core.h, vk_platform.h,
+# vulkan_win32.h and the "vk_video" directory are needed. There is no library, the functions are loaded at run time.
+
 GLFW_SRCS := \
 	context.c \
 	egl_context.c \
@@ -74,7 +77,8 @@ endif
 
 GLAD_SRCS := $(PATH_INTERNAL_C)/parts/core/glad/src/gl.c
 
-CORE_INCLUDE := -I$(PATH_INTERNAL_C)/parts/core/glad/include -I$(PATH_INTERNAL_C)/parts/core/glfw/include
+CORE_INCLUDE := -I$(PATH_INTERNAL_C)/parts/core/glad/include -I$(PATH_INTERNAL_C)/parts/core/glfw/include \
+	-I$(PATH_INTERNAL_C)/parts/core/vulkan/include
 
 GLFW_OBJS := $(patsubst %.c,$(PATH_INTERNAL_C)/parts/core/glfw/src/%.o,$(GLFW_SRCS))
 

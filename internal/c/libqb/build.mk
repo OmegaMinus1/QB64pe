@@ -53,22 +53,38 @@ libqb-objs-y += $(PATH_LIBQB)/src/threading-$(PLATFORM).o
 libqb-objs-y$(DEP_CONSOLE_ONLY) += $(PATH_LIBQB)/src/main-thread-gui.o
 libqb-objs-$(DEP_CONSOLE_ONLY) += $(PATH_LIBQB)/src/main-thread-console.o
 
+# The graphics APIs. Vulkan is used on Windows only so far.
+libqb-objs-y += $(PATH_LIBQB)/src/graphics-api.o
+libqb-objs-y$(DEP_CONSOLE_ONLY) += $(PATH_LIBQB)/src/renderer.o
 libqb-objs-y$(DEP_CONSOLE_ONLY) += $(PATH_LIBQB)/src/renderer-gl.o
+libqb-objs-y += $(PATH_LIBQB)/src/window-surface.o
 libqb-objs-y += $(PATH_LIBQB)/src/window-surface-gl.o
+ifeq ($(OS),win)
+libqb-objs-y$(DEP_CONSOLE_ONLY) += $(PATH_LIBQB)/src/renderer-vk.o
+libqb-objs-y += $(PATH_LIBQB)/src/window-surface-vk.o
+libqb-objs-y += $(PATH_LIBQB)/src/vulkan-context.o
+endif
 
 # The Windows drawable is header-only; changing it must rebuild its owner.
 ifeq ($(OS),win)
 $(PATH_LIBQB)/src/window-surface-gl.o: $(PATH_LIBQB)/include/win-wgl-surface.h
+$(PATH_LIBQB)/src/window-surface-gl.o $(PATH_LIBQB)/src/window-surface-vk.o: $(PATH_LIBQB)/include/win-child-window.h
 endif
 
 # The native-damage query is shared by the window owner and refresh wrapper.
 $(PATH_LIBQB)/src/glut-emu.o $(PATH_LIBQB)/src/main-thread-gui.o $(PATH_LIBQB)/src/window-gui.o: $(PATH_LIBQB)/include/glut-emu.h
 
 # The drawing interface is shared by its implementations and the initialization.
-$(PATH_LIBQB)/src/renderer-gl.o $(PATH_LIBQB)/src/main-thread-gui.o: $(PATH_LIBQB)/include/renderer.h
+$(PATH_LIBQB)/src/renderer.o $(PATH_LIBQB)/src/renderer-gl.o $(PATH_LIBQB)/src/renderer-vk.o $(PATH_LIBQB)/src/main-thread-gui.o: $(PATH_LIBQB)/include/renderer.h
 
 # The window surface is shared by its implementations and the window owner.
-$(PATH_LIBQB)/src/window-surface-gl.o $(PATH_LIBQB)/src/glut-emu.o: $(PATH_LIBQB)/include/window-surface.h
+$(PATH_LIBQB)/src/window-surface.o $(PATH_LIBQB)/src/window-surface-gl.o $(PATH_LIBQB)/src/window-surface-vk.o $(PATH_LIBQB)/src/glut-emu.o: \
+	$(PATH_LIBQB)/include/window-surface.h $(PATH_LIBQB)/include/graphics-api.h
+$(PATH_LIBQB)/src/graphics-api.o $(PATH_LIBQB)/src/renderer.o: $(PATH_LIBQB)/include/graphics-api.h
+
+# The Vulkan device is shared by the window surface and the renderer.
+$(PATH_LIBQB)/src/vulkan-context.o $(PATH_LIBQB)/src/renderer-vk.o $(PATH_LIBQB)/src/window-surface-vk.o: $(PATH_LIBQB)/include/vulkan-context.h
+$(PATH_LIBQB)/src/renderer-vk.o: $(PATH_LIBQB)/include/vulkan-shaders.h
 
 $(PATH_LIBQB)/src/%.o: $(PATH_LIBQB)/src/%.cpp
 	$(CXX) -O3 $(CXXFLAGS) -Wall -Wextra $< -c -o $@

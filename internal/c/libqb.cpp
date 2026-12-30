@@ -307,6 +307,14 @@ extern uint8 close_program;
 extern uint8 suspend_program;
 extern uint8 stop_program;
 
+// Is there a SUB _GL? In this case only OpenGL can be used, see graphics-api.cpp
+extern const bool program_uses_opengl;
+#ifdef DEPENDENCY_GL
+const bool program_uses_opengl = true;
+#else
+const bool program_uses_opengl = false;
+#endif
+
 #ifdef DEPENDENCY_GL
 static std::atomic<int32> display_lock_modal_count{0};
 #endif

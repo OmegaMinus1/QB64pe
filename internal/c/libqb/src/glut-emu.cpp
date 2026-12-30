@@ -496,41 +496,59 @@ class GLUTEmu {
         }
     }
 
+    [[nodiscard]] bool WindowCreateWithApi(int width, int height, GraphicsApi api) {
+        surface = WindowSurface_New(api);
+        surface->SetWindowHints();
+        window = glfwCreateWindow(width, height, windowTitle.empty() ? "Untitled" : windowTitle.c_str(), nullptr, nullptr);
+        if (window == nullptr)
+            return false;
+
+        glfwSetWindowUserPointer(window, this);
+
+#if defined(QB64_WINDOWS)
+        const WindowSurface::Events events = {
+            [](GLFWwindow *win) {
+                auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
+                instance->WindowRefresh(true);
+            },
+            [](GLFWwindow *win, bool beginning) {
+                auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
+                instance->HandleWinDpiChange(beginning);
+            },
+            [](GLFWwindow *win, MINMAXINFO &limits) {
+                auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
+                instance->AdjustWinTrackingLimits(limits);
+            },
+        };
+        const bool created = surface->Create(window, events);
+#else
+        const bool created = surface->Create(window);
+#endif
+        if (!created) {
+            glfwDestroyWindow(window);
+            window = nullptr;
+            return false;
+        }
+
+        GraphicsApi_SetActive(api);
+        libqb_log_info("Using %s for drawing", GraphicsApi_GetName(api));
+        return true;
+    }
+
     [[nodiscard]] bool WindowCreate(int width, int height) {
         if (window != nullptr) {
             // GLFW_TODO: sure we can; maybe we'll use it in a future version of QB64-PE
             libqb_log_error("Window already created, cannot create another window");
         } else {
             if (std::this_thread::get_id() == mainThreadId) {
-                surface->SetWindowHints();
-                window = glfwCreateWindow(width, height, windowTitle.empty() ? "Untitled" : windowTitle.c_str(), nullptr, nullptr);
+                // The graphics API is part of the window, so another one needs a new window
+                for (const auto api : GraphicsApi_GetCandidates()) {
+                    if (WindowCreateWithApi(width, height, api))
+                        break;
+                    libqb_log_warn("Cannot create a window using %s", GraphicsApi_GetName(api));
+                }
+
                 if (window != nullptr) {
-                    glfwSetWindowUserPointer(window, this);
-
-#if defined(QB64_WINDOWS)
-                    const WindowSurface::Events events = {
-                        [](GLFWwindow *win) {
-                            auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
-                            instance->WindowRefresh(true);
-                        },
-                        [](GLFWwindow *win, bool beginning) {
-                            auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
-                            instance->HandleWinDpiChange(beginning);
-                        },
-                        [](GLFWwindow *win, MINMAXINFO &limits) {
-                            auto *instance = static_cast<GLUTEmu *>(glfwGetWindowUserPointer(win));
-                            instance->AdjustWinTrackingLimits(limits);
-                        },
-                    };
-                    if (!surface->Create(window, events)) {
-#else
-                    if (!surface->Create(window)) {
-#endif
-                        glfwDestroyWindow(window);
-                        window = nullptr;
-                        return false;
-                    }
-
                     // The window and framebuffer callbacks report different units.
                     // Capture both before exposing metrics to libqb for the first time.
                     // Only Win32 uses a DPI-scaled logical BASIC client here.
@@ -1366,9 +1384,9 @@ class GLUTEmu {
         }
     }
 
-    void WindowSwapBuffers() const {
+    void WindowSwapBuffers() {
         if (window != nullptr) {
-            surface->Present();
+            isWindowPresentPending = !surface->Present();
         } else {
             libqb_log_error("Window not created, cannot swap buffers");
         }
@@ -1398,8 +1416,9 @@ class GLUTEmu {
             return;
 #endif
         isWindowRefreshing = true;
-        isWindowDamageRefresh = damage || isWindowRefreshPending;
+        isWindowDamageRefresh = damage || isWindowRefreshPending || isWindowPresentPending;
         isWindowRefreshPending = false;
+        isWindowPresentPending = false;
         windowRefreshFunction();
         isWindowDamageRefresh = false;
         isWindowRefreshing = false;
@@ -3159,7 +3178,7 @@ class GLUTEmu {
     // GLFW_TODO: we will need to move all of these to an std::vector or similar if we want to support multiple windows in the future
     GLFWmonitor *monitor = nullptr; // current monitor
     GLFWwindow *window = nullptr;   // current window
-    const std::unique_ptr<WindowSurface> surface = WindowSurface_New(); // graphics API of the current window
+    std::unique_ptr<WindowSurface> surface = WindowSurface_New(GraphicsApi::OpenGL); // graphics API of the current window
 #if defined(QB64_WINDOWS)
     int nativeWindowWidth = 0, nativeWindowHeight = 0;       // last Win32 client pixels
     bool metricsFullscreen = false;                          // units used by cached Win32 geometry
@@ -3182,6 +3201,7 @@ class GLUTEmu {
     bool isWindowRefreshing = false;     // owner-thread guard against nested paint
     bool isWindowRefreshPending = false; // retain native damage during an active render
     bool isWindowDamageRefresh = false;  // marks expose versus ordinary idle refresh
+    bool isWindowPresentPending = false; // the last frame could not be shown, so it has to be replayed
 #if defined(QB64_LINUX)
     // One-shot center request and the most recent asynchronous native resize.
     // All fields are owned by the GLFW thread, including the monotonic deadlines.

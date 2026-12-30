@@ -74,16 +74,17 @@ class WindowSurfaceGL final : public WindowSurface {
         window = nullptr;
     }
 
-    void Present() override {
+    bool Present() override {
 #if defined(QB64_WINDOWS)
         // GLFW's unmodified swap function targets its parent DC. Present
         // the drawable actually used for rendering when libqb owns one.
         if (winSurface.Active()) {
             winSurface.Swap();
-            return;
+            return true;
         }
 #endif
         glfwSwapBuffers(window);
+        return true;
     }
 
     const void *GetNativeContext() const override {
@@ -129,6 +130,6 @@ class WindowSurfaceGL final : public WindowSurface {
 #endif
 };
 
-std::unique_ptr<WindowSurface> WindowSurface_New() {
+std::unique_ptr<WindowSurface> WindowSurface_NewOpenGL() {
     return std::make_unique<WindowSurfaceGL>();
 }

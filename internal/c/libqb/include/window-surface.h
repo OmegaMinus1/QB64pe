@@ -3,7 +3,8 @@
 //
 // glut-emu.cpp owns the window and its events, and uses this for everything which depends on the graphics API: preparing
 // the window for it, selecting what is drawn to, and showing finished frames. The drawing itself is done by the
-// matching Renderer (renderer.h). At present there is one implementation, using OpenGL (window-surface-gl.cpp).
+// matching Renderer (renderer.h). There are implementations using OpenGL (window-surface-gl.cpp) and Vulkan
+// (window-surface-vk.cpp).
 //
 // All functions must be called on the thread owning the window.
 //----------------------------------------------------------------------------------------------------------------------
@@ -11,6 +12,8 @@
 #pragma once
 
 #include "libqb-common.h"
+
+#include "graphics-api.h"
 
 #define GLFW_INCLUDE_NONE // this and the including files must not depend on a graphics API
 #include <GLFW/glfw3.h>
@@ -47,8 +50,8 @@ class WindowSurface {
     // Must be called before the window is destroyed. Does nothing without a surface.
     virtual void Destroy() = 0;
 
-    // Shows the finished frame
-    virtual void Present() = 0;
+    // Shows the finished frame. Returns false if this is not possible right now, and the frame should be drawn again.
+    virtual bool Present() = 0;
 
     // Handles for native interop, NULL if there is no such thing
     virtual const void *GetNativeContext() const = 0;
@@ -70,4 +73,4 @@ class WindowSurface {
 #endif
 };
 
-std::unique_ptr<WindowSurface> WindowSurface_New();
+std::unique_ptr<WindowSurface> WindowSurface_New(GraphicsApi api);
