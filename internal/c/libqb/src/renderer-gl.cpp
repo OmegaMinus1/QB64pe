@@ -202,9 +202,7 @@ class RendererGL final : public Renderer {
     }
 
     void DestroyDepthBuffer(int32_t depth_buffer) override {
-        // FIXME: CreateDepthBuffer() returns a texture, so this leaks it and may delete an unrelated render target
-        const auto handle = GLuint(depth_buffer);
-        glDeleteFramebuffersEXT(1, &handle);
+        DestroyTexture(depth_buffer);
     }
 
     void ClearColorAndDepth() override {
