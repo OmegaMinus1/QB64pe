@@ -197,7 +197,7 @@ class RendererGL final : public Renderer {
         // NULL means reserve texture memory, but texels are undefined
         glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, w, h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_BYTE, NULL);
         glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_TEXTURE_2D, handle, 0 /*mipmap level*/);
-        glClear(GL_DEPTH_BUFFER_BIT);
+        ClearDepth();
         return int32_t(handle);
     }
 
@@ -206,11 +206,11 @@ class RendererGL final : public Renderer {
     }
 
     void ClearColorAndDepth() override {
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     }
 
     void ClearDepth() override {
-        glClear(GL_DEPTH_BUFFER_BIT);
+        Clear(GL_DEPTH_BUFFER_BIT);
     }
 
     void BeginTriangles() override {
@@ -238,6 +238,7 @@ class RendererGL final : public Renderer {
     }
 
     void SetDepthBuffer(int32_t mode) override {
+        depth_locked = (mode == DEPTHBUFFER_MODE__LOCKED);
         if (mode == DEPTHBUFFER_MODE__OFF) {
             glDisable(GL_DEPTH_TEST);
             glAlphaFunc(GL_ALWAYS, 0);
@@ -305,6 +306,7 @@ class RendererGL final : public Renderer {
     }
 
     void ResetState() override {
+        depth_locked = false;
         glDisable(GL_TEXTURE_2D);
         glDisable(GL_ALPHA_TEST);
         glDisable(GL_BLEND);
@@ -382,7 +384,16 @@ class RendererGL final : public Renderer {
     }
 
   private:
+    // glClear() ignores the depth buffer while writing to it is turned off
+    void Clear(GLbitfield buffers) {
+        glDepthMask(GL_TRUE);
+        glClear(buffers);
+        if (depth_locked)
+            glDepthMask(GL_FALSE);
+    }
+
     bool framebufferobjects_supported = false;
+    bool depth_locked = false;
 };
 
 Renderer &Renderer_GetOpenGL() {

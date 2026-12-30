@@ -34,7 +34,6 @@ It contains `Using Vulkan for drawing` or `Using OpenGL for drawing`, and the re
 Pictures are the same as with OpenGL, except for:
 
 - The smoothed edges of triangles in the window can differ slightly.
-- `_DEPTHBUFFER _CLEAR` always clears the depth buffer of the window or image. With OpenGL it has no effect if the last thing was drawn with `_DEPTHBUFFER LOCK`.
 - Drawing a hardware image onto itself uses its content from before the command. The result is undefined with OpenGL.
 
 ## For developers
