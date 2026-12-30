@@ -26864,7 +26864,8 @@ FUNCTION lineformat$ (a$)
 
             '----(variable/name)extensions----
             extcheck:
-            IF n2 > 40 THEN Give_Error "Identifier longer than 40 character limit": EXIT FUNCTION
+            'some of the official OpenGL names are longer (user names can't start with a single underscore)
+            IF n2 > 40 AND UCASE$(MID$(ca$, i - n2, 3)) <> "_GL" THEN Give_Error "Identifier longer than 40 character limit": EXIT FUNCTION
             c3 = ASC(a$, i)
             m = 0
             IF c3 = 126 THEN '"~"

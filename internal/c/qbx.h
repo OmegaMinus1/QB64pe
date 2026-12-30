@@ -64,6 +64,21 @@ extern int32 sub_gl_called;
 
 #ifdef QB64_GUI
 #    ifdef DEPENDENCY_GL
+// Every _gl command checks this first. Commands newer than OpenGL 1.1 are only
+// available if the graphics driver provides them, calling them anyway would crash.
+inline bool gl_command_ready(bool available, const char *name) {
+    if (!sub_gl_called) {
+        error(270);
+        return false;
+    }
+    if (!available) {
+        libqb_log_error("%s is not supported by the graphics driver", name);
+        error(272);
+        return false;
+    }
+    return true;
+}
+
 // Generated into the program's temp folder by QB64-PE, and found on the include
 // path the generated code is compiled with. Only a program that uses GL is built
 // with DEPENDENCY_GL, which is also the only case in which this file exists.

@@ -15,6 +15,7 @@ FUNCTION gl2qb_type_convert$ (a$, symbol$, typ, ctyp$)
     IF a$ = "GLubyte" THEN b$ = "_UNSIGNED _BYTE": symbol$ = "~%%": typ = UBYTETYPE - ISPOINTER: ctyp$ = "uint8"
 
     'char
+    IF a$ = "GLchar" THEN b$ = "_BYTE": symbol$ = "%%": typ = BYTETYPE - ISPOINTER: ctyp$ = "int8"
     IF a$ = "GLbyte" THEN b$ = "_BYTE": symbol$ = "%%": typ = BYTETYPE - ISPOINTER: ctyp$ = "int8"
 
     'unsigned short
@@ -30,6 +31,13 @@ FUNCTION gl2qb_type_convert$ (a$, symbol$, typ, ctyp$)
     'double
     IF a$ = "GLdouble" THEN b$ = "DOUBLE": symbol$ = "#": typ = DOUBLETYPE - ISPOINTER: ctyp$ = "double"
     IF a$ = "GLclampd" THEN b$ = "DOUBLE": symbol$ = "#": typ = DOUBLETYPE - ISPOINTER: ctyp$ = "double"
+
+    '64-bit int (sizes and buffer offsets are plain numbers in BASIC, not _OFFSETs)
+    IF a$ = "GLint64" OR a$ = "GLintptr" OR a$ = "GLsizeiptr" THEN b$ = "_INTEGER64": symbol$ = "&&": typ = INTEGER64TYPE - ISPOINTER: ctyp$ = "int64"
+    IF a$ = "GLuint64" THEN b$ = "_UNSIGNED _INTEGER64": symbol$ = "~&&": typ = UINTEGER64TYPE - ISPOINTER: ctyp$ = "uint64"
+
+    'opaque pointers (sync objects and callbacks)
+    IF a$ = "GLsync" OR a$ = "GLDEBUGPROC" THEN b$ = "_OFFSET": symbol$ = "%&": typ = OFFSETTYPE - ISPOINTER: ctyp$ = "ptrszint"
 
     'void
     IF a$ = "GLvoid" THEN b$ = "_OFFSET": symbol$ = "%&": typ = OFFSETTYPE - ISPOINTER: ctyp$ = "ptrszint"
@@ -64,20 +72,37 @@ FUNCTION readchunk$ (a$, last_character$)
 END FUNCTION
 
 
-'Parses gl.h for the constants and function signatures the _GL* keywords are
-'built from. Called once at start-up because it depends on nothing but gl.h.
+'Parses gl.h (OpenGL 1.1) and glext.h (OpenGL 1.2 - 4.6) for the constants and
+'function signatures the _GL* keywords are built from. Called once at start-up
+'because it depends on nothing but those files.
 'The C++ wrappers it produces are held in GL_HELPER_CODE and written out by
 'gl_include_content, which runs only for a program that actually uses GL.
 SUB gl_scan_header
+    'glext.h is separate because the compiler generated from ./internal/source
+    'may be older than the type names used in there, it must not get to see them.
+    gl_scan_header_file "internal\c\parts\core\gl_header_for_parsing\gl.h", 0
+    gl_scan_header_file "internal\c\parts\core\gl_header_for_parsing\glext.h", -1
 
-    d = 0: a2$ = ""
+    REDIM _PRESERVE GL_DEFINES(GL_DEFINES_LAST) AS STRING
+    REDIM _PRESERVE GL_DEFINES_VALUE(GL_DEFINES_LAST) AS _INTEGER64
+    REDIM _PRESERVE GL_COMMANDS(GL_COMMANDS_LAST) AS GL_idstruct
+END SUB
+
+'extended% is true for commands which are newer than OpenGL 1.1
+SUB gl_scan_header_file (file$, extended%)
+
+    d = GL_DEFINES_LAST: a2$ = ""
     h = FREEFILE
-    OPEN "internal\c\parts\core\gl_header_for_parsing\gl.h" FOR BINARY AS #h
+    OPEN file$ FOR BINARY AS #h
     DO UNTIL EOF(h)
         LINE INPUT #h, a$
         IF LEN(a$) THEN
             a$ = LTRIM$(RTRIM$(a$))
             IF LEFT$(a$, 8) = "#define " THEN
+                IF d = UBOUND(GL_DEFINES) THEN
+                    REDIM _PRESERVE GL_DEFINES(d * 2) AS STRING
+                    REDIM _PRESERVE GL_DEFINES_VALUE(d * 2) AS _INTEGER64
+                END IF
                 a2$ = ""
                 a$ = a$ + " "
                 FOR x = 1 TO LEN(a$)
@@ -134,6 +159,7 @@ SUB gl_scan_header
                 IF a2$ = "*APIENTRY" THEN ret_type$ = ret_type$ + "*": a2$ = "APIENTRY"
                 IF a2$ <> "APIENTRY" THEN GOTO discard
 
+                IF GL_COMMANDS_LAST = UBOUND(GL_COMMANDS) THEN REDIM _PRESERVE GL_COMMANDS(GL_COMMANDS_LAST * 2) AS GL_idstruct
                 GL_COMMANDS_LAST = GL_COMMANDS_LAST + 1
                 c = GL_COMMANDS_LAST
 
@@ -143,7 +169,9 @@ SUB gl_scan_header
                 'unit of the compiled program. They must be inline so that each
                 'unit gets its own copy rather than a duplicate definition.
                 hd$ = "inline "
-                need_helper_function = 0
+                'Newer commands always need the helper, as only that one checks if
+                'the graphics driver does support the command.
+                need_helper_function = extended%
 
                 IF is_func THEN
                     GL_COMMANDS(c).subfunc = 1
@@ -155,12 +183,18 @@ SUB gl_scan_header
 
                 GL_COMMANDS(c).cn = "_" + proc_name$
                 GL_COMMANDS(c).callname = proc_name$
+                GL_COMMANDS(c).ccall = 1 '*** important for handling string returns correctly ***
+
+                'the highlighter list has the OpenGL 1.1 commands only
+                IF extended% THEN listOfKeywords$ = listOfKeywords$ + "_" + UCASE$(proc_name$) + "@"
+
+                returns_string = 0: IF proc_name$ = "glGetString" OR proc_name$ = "glGetStringi" THEN returns_string = 1
 
                 GL_COMMANDS(c).ret = 0
                 IF is_func THEN
                     pointer = 0: IF RIGHT$(ret_type$, 1) = "*" THEN pointer = 1
                     IF pointer THEN
-                        t$ = "_OFFSET": s$ = "&&"
+                        t$ = "_OFFSET": s$ = "&&": ctyp$ = "ptrszint"
                         GL_COMMANDS(c).ret = OFFSETTYPE - ISPOINTER
                         hd$ = hd$ + "ptrszint "
                         need_helper_function = 1
@@ -169,7 +203,11 @@ SUB gl_scan_header
                         GL_COMMANDS(c).ret = typ
                         hd$ = hd$ + ctyp$ + " "
                     END IF
-                    hc$ = hc$ + "return (" + ctyp$ + ")(" + ret_type$ + ")"
+                    IF returns_string THEN
+                        hc$ = hc$ + "const char *text=(const char*)"
+                    ELSE
+                        hc$ = hc$ + "return (" + ctyp$ + ")(" + ret_type$ + ")"
+                    END IF
                 ELSE
                     hd$ = hd$ + "void "
                 END IF
@@ -185,7 +223,7 @@ SUB gl_scan_header
 
                     var_type$ = readchunk(a$, l$)
                     IF var_type$ = "" AND l$ = "(" THEN var_type$ = readchunk(a$, l$) 'space between fun name and "("?
-                    IF var_type$ = "const" THEN var_type$ = readchunk(a$, l$)
+                    is_const = 0: IF var_type$ = "const" THEN is_const = 1: var_type$ = readchunk(a$, l$)
                     IF var_type$ = "void" OR var_type$ = "" THEN GOTO no_arguments
                     IF l$ <> "," AND l$ <> ")" THEN
                         var_name$ = readchunk(a$, l$)
@@ -234,6 +272,15 @@ SUB gl_scan_header
                         '                    ctyp$ = "ptrszint*"
                     END IF
 
+                    'Names and other input text can be given as regular STRING. The
+                    'helper gets the qbs itself and adds the required NULL terminator.
+                    is_text = 0: IF pointer = 1 AND is_const <> 0 AND var_type$ = "GLchar" THEN is_text = 1
+                    IF is_text THEN
+                        arg$ = MKL$(STRINGTYPE - ISPOINTER)
+                        ctyp$ = "qbs*"
+                        GL_COMMANDS(c).ccall = 0
+                    END IF
+
                     GL_COMMANDS(c).args = GL_COMMANDS(c).args + 1
 
                     MID$(GL_COMMANDS(c).arg, (GL_COMMANDS(c).args - 1) * 4 + 1, 4) = arg$
@@ -243,7 +290,11 @@ SUB gl_scan_header
 
                     letter$ = CHR$(96 + GL_COMMANDS(c).args)
 
-                    hc$ = hc$ + "(" + var_type_backup$ + ")" + letter$
+                    IF is_text THEN
+                        hc$ = hc$ + "std::string((char*)" + letter$ + "->chr," + letter$ + "->len).c_str()"
+                    ELSE
+                        hc$ = hc$ + "(" + var_type_backup$ + ")" + letter$
+                    END IF
                     hd$ = hd$ + ctyp$ + " " + letter$
 
 
@@ -256,7 +307,10 @@ SUB gl_scan_header
 
                 hd$ = hd$ + "){"
                 hc$ = hc$ + ");"
-                h$ = hd$ + CRLF + "if (!sub_gl_called) error(270);" + CRLF + hc$ + CRLF + "}" + CRLF
+                IF returns_string THEN hc$ = hc$ + "return (ptrszint)(text?text:" + CHR$(34) + CHR$(34) + ");"
+                h$ = hd$ + CRLF + "if (!gl_command_ready(" + proc_name$ + "!=NULL," + CHR$(34) + proc_name$ + CHR$(34) + ")) return"
+                IF is_func THEN h$ = h$ + " 0"
+                h$ = h$ + ";" + CRLF + hc$ + CRLF + "}" + CRLF
 
                 IF need_helper_function THEN 'do we need the helper function for this command?
                     GL_HELPER_CODE = GL_HELPER_CODE + h$
@@ -264,7 +318,7 @@ SUB gl_scan_header
                 END IF
 
 
-                IF proc_name$ = "glGetString" THEN
+                IF returns_string THEN
                     GL_COMMANDS(c).ret = STRINGTYPE
                     GL_COMMANDS(c).callname = "(  char*  )" + RTRIM$(GL_COMMANDS(c).callname)
                 END IF
@@ -285,10 +339,7 @@ SUB gl_scan_header
     CLOSE #h
 
     GL_DEFINES_LAST = d
-    REDIM _PRESERVE GL_DEFINES(d) AS STRING
     'PRINT "Defines:"; GL_DEFINES_LAST
-
-    REDIM _PRESERVE GL_COMMANDS(GL_COMMANDS_LAST) AS GL_idstruct
     'PRINT "Commands:"; GL_COMMANDS_LAST
 
     'FOR i = 1 TO GL_COMMANDS_LAST
@@ -353,12 +404,13 @@ SUB gl_include_content
         '     args AS INTEGER
         '     arg AS STRING * 80 'similar to t
         '     ret AS LONG 'the value it returns if it is a function (again like t)
+        '     ccall AS INTEGER 'if 0 then STRING arguments are passed as qbs
         ' END TYPE
         g = GL_COMMANDS(c)
 
         reginternalsubfunc = 1
         clearid
-        id.ccall = 1 '*** important for handling string returns correctly ***
+        id.ccall = g.ccall
         id.n = RTRIM$(g.cn)
         s = g.subfunc
         id.subfunc = s

@@ -24828,6 +24828,62 @@ void set_view(int32_t new_mode) { // set view can only be called after the corre
     render_state.view_mode = new_mode;
 } // change_render_state
 
+#    ifdef DEPENDENCY_GL
+// Our own layers are drawn with the fixed-function pipeline and client side
+// arrays. Anything SUB _GL left active which overrides these must be turned off,
+// otherwise the layers vanish or their array pointers are taken as buffer offsets.
+static void reset_modern_gl_state() {
+    if (GLAD_GL_VERSION_2_0) {
+        glUseProgram(0);
+        glBlendEquation(GL_FUNC_ADD);
+    }
+    if (GLAD_GL_VERSION_4_1)
+        glBindProgramPipeline(0);
+    if (GLAD_GL_VERSION_3_0) {
+        glBindVertexArray(0);
+        glDisable(GL_RASTERIZER_DISCARD);
+        glDisable(GL_FRAMEBUFFER_SRGB);
+    }
+    if (GLAD_GL_VERSION_2_0) {
+        static GLint attributes = 0;
+        if (!attributes)
+            glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &attributes);
+        for (GLint i = 0; i < attributes; i++)
+            glDisableVertexAttribArray(i);
+    }
+    if (GLAD_GL_VERSION_1_5) {
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    }
+    if (GLAD_GL_VERSION_2_1) {
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    }
+    if (framebufferobjects_supported)
+        glBindFramebufferEXT(GL_FRAMEBUFFER, 0);
+    if (GLAD_GL_VERSION_1_3) {
+        static GLint units = 0;
+        if (!units)
+            glGetIntegerv(GL_MAX_TEXTURE_UNITS, &units);
+        for (GLint i = units - 1; i >= 0; i--) { // ends with unit 0 being active
+            glActiveTexture(GL_TEXTURE0 + i);
+            glDisable(GL_TEXTURE_CUBE_MAP);
+            glDisable(GL_TEXTURE_3D);
+            glClientActiveTexture(GL_TEXTURE0 + i);
+            if (i) {
+                glDisable(GL_TEXTURE_2D);
+                glDisable(GL_TEXTURE_1D);
+                glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+            }
+        }
+        glActiveTexture(GL_TEXTURE0);
+        glClientActiveTexture(GL_TEXTURE0);
+    }
+    if (GLAD_GL_VERSION_3_3)
+        glBindSampler(0, 0);
+}
+#    endif
+
 void set_render_source(int32 new_handle) {
     if (new_handle == INVALID_HARDWARE_HANDLE) {
         hardware_buffer_flush();
@@ -25574,6 +25630,7 @@ void GLUT_DISPLAY_REQUEST() {
                 sub_gl_called = 1;
                 SUB__GL();
                 sub_gl_called = 0;
+                reset_modern_gl_state();
             abort_gl:;
                 display_lock_released = display_lock_confirmed;
 

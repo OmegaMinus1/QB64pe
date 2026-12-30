@@ -488,6 +488,9 @@ void error(int32_t error_number) {
     case 271:
         critical_message = "END/SYSTEM called within SUB _GL's scope";
         break;
+    case 272:
+        critical_message = "_GL command not supported by the graphics driver";
+        break;
     }
 
     if (critical_message) {

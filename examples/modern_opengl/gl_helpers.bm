@@ -1,0 +1,171 @@
+'--- Shaders -------------------------------------------------------------------
+
+'Adds one line to the source of the next shader.
+SUB glsl (text$)
+    glSource$ = glSource$ + text$ + CHR$(10)
+END SUB
+
+'Compiles the collected lines and attaches the result to a program.
+SUB glAddShader (program AS _UNSIGNED LONG, kind AS _UNSIGNED LONG)
+    DIM AS _UNSIGNED LONG shader
+    DIM AS LONG ok, length
+    DIM source AS STRING, sourcePtr AS _OFFSET, info AS STRING * 2000
+
+    shader = _glCreateShader(kind)
+    source = glSource$: glSource$ = ""
+
+    'glShaderSource wants a list of strings, so it gets a pointer to our pointer
+    sourcePtr = _OFFSET(source)
+    length = LEN(source)
+    _glShaderSource shader, 1, _OFFSET(sourcePtr), _OFFSET(length)
+    _glCompileShader shader
+
+    _glGetShaderiv shader, _GL_COMPILE_STATUS, _OFFSET(ok)
+    IF ok = 0 THEN
+        _glGetShaderInfoLog shader, LEN(info), _OFFSET(length), _OFFSET(info)
+        glError$ = "Shader does not compile:" + CHR$(10) + LEFT$(info, length)
+    END IF
+
+    _glAttachShader program, shader
+    _glDeleteShader shader 'goes away together with the program
+END SUB
+
+SUB glLink (program AS _UNSIGNED LONG)
+    DIM AS LONG ok, length
+    DIM info AS STRING * 2000
+    _glLinkProgram program
+    _glGetProgramiv program, _GL_LINK_STATUS, _OFFSET(ok)
+    IF ok = 0 AND glError$ = "" THEN
+        _glGetProgramInfoLog program, LEN(info), _OFFSET(length), _OFFSET(info)
+        glError$ = "Program does not link:" + CHR$(10) + LEFT$(info, length)
+    END IF
+END SUB
+
+'--- General -------------------------------------------------------------------
+
+'True if the graphics driver has at least this OpenGL version. Always check this
+'before using commands of that version, they end the program if not available.
+FUNCTION glNeeds (major AS LONG, minor AS LONG)
+    DIM version$
+    version$ = _glGetString(_GL_VERSION)
+    glNeeds = -1
+    IF VAL(LEFT$(version$, 3)) * 10 + .5 < major * 10 + minor THEN
+        glError$ = "This needs OpenGL" + STR$(major) + "." + _TOSTR$(minor) + ", but you have " + version$
+        glNeeds = 0
+    END IF
+END FUNCTION
+
+'The window size in real pixels. With Windows display scaling this differs from
+'_WIDTH and _HEIGHT. Call it before changing the viewport.
+SUB glWindowSize (w AS LONG, h AS LONG)
+    DIM v(3) AS LONG
+    _glGetIntegerv _GL_VIEWPORT, _OFFSET(v())
+    w = v(2): h = v(3)
+END SUB
+
+'Call at the end of every frame.
+SUB glCheck
+    DIM e AS _UNSIGNED LONG
+    e = _glGetError
+    IF e <> 0 AND glError$ = "" THEN glError$ = "OpenGL error 0x" + HEX$(e)
+END SUB
+
+'Runs until ESC is pressed or something went wrong.
+FUNCTION glRunning
+    _LIMIT 60
+    glRunning = -1
+    IF LEN(glError$) THEN _MESSAGEBOX "OpenGL example", glError$, "error": glRunning = 0
+    IF _KEYDOWN(27) OR _EXIT THEN glRunning = 0
+END FUNCTION
+
+'--- Matrices (4x4, column by column, as OpenGL wants them) ---------------------
+
+SUB matIdentity (m() AS SINGLE)
+    DIM i AS LONG
+    FOR i = 0 TO 15: m(i) = -(i MOD 5 = 0): NEXT
+END SUB
+
+'m = m * b
+SUB matMultiply (m() AS SINGLE, b() AS SINGLE)
+    DIM AS LONG c, r, i
+    DIM t(15) AS SINGLE
+    FOR c = 0 TO 3: FOR r = 0 TO 3: FOR i = 0 TO 3
+        t(c * 4 + r) = t(c * 4 + r) + m(i * 4 + r) * b(c * 4 + i)
+    NEXT: NEXT: NEXT
+    FOR i = 0 TO 15: m(i) = t(i): NEXT
+END SUB
+
+SUB matPerspective (m() AS SINGLE, fovDegrees AS SINGLE, aspect AS SINGLE, near AS SINGLE, far AS SINGLE)
+    DIM f AS SINGLE, i AS LONG
+    f = 1 / TAN(_D2R(fovDegrees) / 2)
+    FOR i = 0 TO 15: m(i) = 0: NEXT
+    m(0) = f / aspect: m(5) = f
+    m(10) = (far + near) / (near - far): m(11) = -1
+    m(14) = 2 * far * near / (near - far)
+END SUB
+
+SUB matTranslate (m() AS SINGLE, x AS SINGLE, y AS SINGLE, z AS SINGLE)
+    DIM t(15) AS SINGLE
+    matIdentity t()
+    t(12) = x: t(13) = y: t(14) = z
+    matMultiply m(), t()
+END SUB
+
+'Rotates around the x (0), y (1) or z (2) axis.
+SUB matRotate (m() AS SINGLE, axis AS LONG, angle AS SINGLE)
+    DIM t(15) AS SINGLE
+    DIM AS LONG a, b
+    matIdentity t()
+    a = (axis + 1) MOD 3: b = (axis + 2) MOD 3
+    t(a * 5) = COS(angle): t(b * 5) = COS(angle)
+    t(a * 4 + b) = SIN(angle): t(b * 4 + a) = -SIN(angle)
+    matMultiply m(), t()
+END SUB
+
+'--- Geometry ------------------------------------------------------------------
+
+'Makes a cube in the currently bound vertex array: 36 indexes, with position,
+'normal and texture coordinate in attributes 0, 1 and 2.
+SUB glMakeCube
+    DIM v(24 * 8 - 1) AS SINGLE, idx(35) AS _UNSIGNED INTEGER
+    DIM AS LONG face, corner, axis, side, p, i
+    DIM AS SINGLE s, t
+    DIM AS _UNSIGNED LONG vbo, ebo
+
+    FOR face = 0 TO 5
+        axis = face \ 2: side = (face MOD 2) * 2 - 1
+        FOR corner = 0 TO 3
+            s = -1: IF corner = 1 OR corner = 2 THEN s = 1
+            t = -1: IF corner >= 2 THEN t = 1
+            v(p + axis) = side
+            v(p + (axis + 1) MOD 3) = s * side
+            v(p + (axis + 2) MOD 3) = t
+            v(p + 3 + axis) = side
+            'BASIC images start at the top, so 0 is the upper edge of a picture
+            SELECT CASE axis
+                CASE 0: v(p + 6) = (1 - t * side) / 2: v(p + 7) = (1 - s * side) / 2
+                CASE 1: v(p + 6) = (t + 1) / 2: v(p + 7) = (s + 1) / 2
+                CASE 2: v(p + 6) = (s + 1) / 2: v(p + 7) = (1 - t) / 2
+            END SELECT
+            p = p + 8
+        NEXT
+        idx(i) = face * 4: idx(i + 1) = face * 4 + 1: idx(i + 2) = face * 4 + 2
+        idx(i + 3) = face * 4: idx(i + 4) = face * 4 + 2: idx(i + 5) = face * 4 + 3
+        i = i + 6
+    NEXT
+
+    _glGenBuffers 1, _OFFSET(vbo)
+    _glBindBuffer _GL_ARRAY_BUFFER, vbo
+    _glBufferData _GL_ARRAY_BUFFER, 24 * 8 * 4, _OFFSET(v()), _GL_STATIC_DRAW
+    _glGenBuffers 1, _OFFSET(ebo)
+    _glBindBuffer _GL_ELEMENT_ARRAY_BUFFER, ebo
+    _glBufferData _GL_ELEMENT_ARRAY_BUFFER, 36 * 2, _OFFSET(idx()), _GL_STATIC_DRAW
+
+    'size, type, normalize, bytes per vertex, start offset
+    _glVertexAttribPointer 0, 3, _GL_FLOAT, _GL_FALSE, 32, 0
+    _glVertexAttribPointer 1, 3, _GL_FLOAT, _GL_FALSE, 32, 12
+    _glVertexAttribPointer 2, 2, _GL_FLOAT, _GL_FALSE, 32, 24
+    _glEnableVertexAttribArray 0
+    _glEnableVertexAttribArray 1
+    _glEnableVertexAttribArray 2
+END SUB

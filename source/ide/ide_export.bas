@@ -411,7 +411,11 @@ SUB ExportCodeAs (docFormat$)
     FindWikiPage:
     IF me% THEN page$ = UCASE$(me$): ELSE page$ = UCASE$(kw$) 'Wiki pages are all caps
     IF LEFT$(page$, 3) = "_GL" THEN
-        page$ = MID$(gl$, INSTR(ugl$, "@" + page$ + "@") + 1, LEN(page$)) 'except _GL pages
+        IF INSTR(ugl$, "@" + page$ + "@") > 0 THEN
+            page$ = MID$(gl$, INSTR(ugl$, "@" + page$ + "@") + 1, LEN(page$)) 'except _GL pages
+        ELSE
+            page$ = kw$ 'commands newer than OpenGL 1.1
+        END IF
         RETURN 'but in turn we can skip the remaining checks
     END IF
     IF page$ = "?" THEN page$ = "PRINT" 'special case
