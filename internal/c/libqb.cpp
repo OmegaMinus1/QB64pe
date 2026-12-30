@@ -46,6 +46,7 @@
 #include "qb_http.h"
 #include "qblist.h"
 #include "qbs.h"
+#include "renderer.h"
 #include "rounding.h"
 #include "shell.h"
 #include "thread.h"
@@ -77,8 +78,6 @@ int32 force_display_update = 0;
 // forward references
 void set_render_source(int32 new_handle);
 void set_render_dest(int32 new_handle);
-
-int32 framebufferobjects_supported = 0;
 
 int32 environment_2d__screen_width = 0; // the size of the software SCREEN
 int32 environment_2d__screen_height = 0;
@@ -232,83 +231,18 @@ int32 new_hardware_img(int32 x, int32 y, uint32 *pixels, int32 flags) {
 
 #else // end stubs
 
-int32 force_NPO2_fix = 0; // This should only be set to 1 for debugging QB64
-
-uint32 *NPO2_buffer = (uint32 *)malloc(4);
-int32 NPO2_buffer_size_in_pixels = 1;
-
-uint32 *NPO2_texture_generate(int32 *px, int32 *py, uint32 *pixels) {
-    auto ox = *px;
-    auto oy = *py;
-
-    // assume not negative & not 0
-    int32_t nx = Math_RoundUpToPowerOf2(uint32_t(ox));
-    int32_t ny = Math_RoundUpToPowerOf2(uint32_t(oy));
-
-    if (nx == ox && ny == oy) {
-        // no action required
-        return pixels;
+// Moves the image into a new texture
+static void hardware_img_create_texture(hardware_img_struct *hardware_img, const uint32 *pixels) {
+    const auto texture = Renderer_Get().CreateTexture(hardware_img->w, hardware_img->h, pixels);
+    hardware_img->texture_handle = texture.handle;
+    if (texture.PO2_fix != PO2_FIX__OFF) {
+        hardware_img->source_state.PO2_fix = texture.PO2_fix;
+        hardware_img->PO2_w = texture.w;
+        hardware_img->PO2_h = texture.h;
     }
-
-    int32 size_in_pixels = nx * ny;
-    if (size_in_pixels > NPO2_buffer_size_in_pixels) {
-        NPO2_buffer = (uint32 *)realloc(NPO2_buffer, size_in_pixels * 4);
-        NPO2_buffer_size_in_pixels = size_in_pixels;
-    }
-
-    // copy source NPO2 rectangle into destination PO2 rectangle
-    if (nx == ox) { // can copy as a single block
-        memcpy(NPO2_buffer, pixels, ox * oy * 4);
-    } else {
-        uint32 *dst_pixel_offset = NPO2_buffer;
-        uint32 *src_pixel_offset = pixels;
-        while (oy--) {
-            memcpy(dst_pixel_offset, src_pixel_offset, ox * 4);
-            dst_pixel_offset += nx;
-            src_pixel_offset += ox;
-        }
-        oy = *py;
-    }
-
-    // tidy edges - extend the right-most column and bottom-most row to avoid
-    // pixel/color bleeding rhs column
-    if (ox != nx) {
-        for (int y = 0; y < oy; y++) {
-            NPO2_buffer[ox + nx * y] = NPO2_buffer[ox + nx * y - 1];
-        }
-    }
-    // bottom row + 1 pixel for corner
-    if (oy != ny) {
-        for (int x = 0; x < (ox + 1); x++) {
-            NPO2_buffer[nx * oy + x] = NPO2_buffer[nx * oy + x - nx];
-        }
-    }
-
-    // int maxtexsize;
-    // glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxtexsize);
-    // alert(maxtexsize);
-
-    // alert(nx);
-    // alert(ny);
-
-    *px = nx;
-    *py = ny;
-
-    return NPO2_buffer;
-}
-
-int32 new_texture_handle() {
-    GLuint texture = 0;
-    glGenTextures(1, &texture);
-    return (int32)texture;
 }
 
 int32 new_hardware_img(int32 x, int32 y, uint32 *pixels, int32 flags) {
-    // note: non power-of-2 dimensioned textures are supported on modern 3D
-    // cards and
-    //      even on some older cards, as long as mip-mapping is not being used
-    //      therefore, no attempt is made to convert the non-power-of-2 SCREEN
-    //      sizes via software to avoid the performance hit this would incur
     // create hardware img
     int32 handle;
     hardware_img_struct *hardware_img;
@@ -338,33 +272,7 @@ int32 new_hardware_img(int32 x, int32 y, uint32 *pixels, int32 flags) {
         }
     } else {
         hardware_img->software_pixel_buffer = NULL;
-        hardware_img->texture_handle = new_texture_handle();
-        glBindTexture(GL_TEXTURE_2D, hardware_img->texture_handle);
-        // non-power of 2 dimensions fallback support
-        static int glerrorcode;
-        glerrorcode = glGetError(); // clear any previous errors
-        if (force_NPO2_fix == 0)
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, x, y, 0, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
-        glerrorcode = glGetError();
-        if (glerrorcode != 0 || force_NPO2_fix == 1) {
-            int32 nx = x, ny = y;
-            uint32 *npixels = NPO2_texture_generate(&nx, &ny, pixels);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, nx, ny, 0, GL_BGRA, GL_UNSIGNED_BYTE, npixels);
-            hardware_img->source_state.PO2_fix = PO2_FIX__EXPANDED;
-            hardware_img->PO2_w = nx;
-            hardware_img->PO2_h = ny;
-            glerrorcode = glGetError();
-            if (glerrorcode) {
-                gluBuild2DMipmaps(GL_TEXTURE_2D, GL_RGBA, x, y, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
-                glerrorcode = glGetError();
-                if (glerrorcode) {
-                    gui_alert("gluBuild2DMipmaps failed: %i", glerrorcode);
-                }
-                hardware_img->source_state.PO2_fix = PO2_FIX__MIPMAPPED;
-                hardware_img->PO2_w = x;
-                hardware_img->PO2_h = y;
-            }
-        }
+        hardware_img_create_texture(hardware_img, pixels);
         set_render_source(INVALID_HARDWARE_HANDLE);
     }
     return handle;
@@ -374,34 +282,7 @@ void hardware_img_buffer_to_texture(int32 handle) {
     static hardware_img_struct *hardware_img;
     hardware_img = (hardware_img_struct *)list_get(hardware_img_handles, handle);
     if (hardware_img->texture_handle == 0) {
-        hardware_img->texture_handle = new_texture_handle();
-        glBindTexture(GL_TEXTURE_2D, hardware_img->texture_handle);
-        // non-power of 2 dimensions fallback support
-        static int glerrorcode;
-        glerrorcode = glGetError(); // clear any previous errors
-        if (force_NPO2_fix == 0)
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, hardware_img->w, hardware_img->h, 0, GL_BGRA, GL_UNSIGNED_BYTE, hardware_img->software_pixel_buffer);
-        glerrorcode = glGetError();
-        if (glerrorcode != 0 || force_NPO2_fix == 1) {
-            hardware_img->source_state.PO2_fix = PO2_FIX__EXPANDED;
-            int32 x = hardware_img->w;
-            int32 y = hardware_img->h;
-            uint32 *pixels = NPO2_texture_generate(&x, &y, hardware_img->software_pixel_buffer);
-            hardware_img->PO2_w = x;
-            hardware_img->PO2_h = y;
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, x, y, 0, GL_BGRA, GL_UNSIGNED_BYTE, pixels);
-            glerrorcode = glGetError();
-            if (glerrorcode) {
-                gluBuild2DMipmaps(GL_TEXTURE_2D, GL_RGBA, hardware_img->w, hardware_img->h, GL_BGRA, GL_UNSIGNED_BYTE, hardware_img->software_pixel_buffer);
-                glerrorcode = glGetError();
-                if (glerrorcode) {
-                    gui_alert("gluBuild2DMipmaps failed: %i", glerrorcode);
-                }
-                hardware_img->source_state.PO2_fix = PO2_FIX__MIPMAPPED;
-                hardware_img->PO2_w = hardware_img->w;
-                hardware_img->PO2_h = hardware_img->h;
-            }
-        }
+        hardware_img_create_texture(hardware_img, hardware_img->software_pixel_buffer);
         free(hardware_img->software_pixel_buffer);
         hardware_img->software_pixel_buffer = NULL; // 2015 critical bug fix
         set_render_source(INVALID_HARDWARE_HANDLE);
@@ -410,24 +291,7 @@ void hardware_img_buffer_to_texture(int32 handle) {
 
 void hardware_img_requires_depthbuffer(hardware_img_struct *hardware_img) {
     if (hardware_img->depthbuffer_handle == 0) {
-        // inspiration...
-        // http://www.opengl.org/wiki/Framebuffer_Object_Examples#Color_texture.2C_Depth_texture
-        static GLuint depth_tex;
-        glGenTextures(1, &depth_tex);
-        glBindTexture(GL_TEXTURE_2D, depth_tex);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_DEPTH_TEXTURE_MODE, GL_INTENSITY);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, hardware_img->w, hardware_img->h, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_BYTE, NULL);
-        glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_DEPTH_ATTACHMENT_EXT, GL_TEXTURE_2D, depth_tex, 0 /*mipmap level*/);
-
-        // NULL means reserve texture memory, but texels are undefined
-        glClear(GL_DEPTH_BUFFER_BIT);
-        hardware_img->depthbuffer_handle = depth_tex;
+        hardware_img->depthbuffer_handle = Renderer_Get().CreateDepthBuffer(hardware_img->w, hardware_img->h);
         set_render_source(INVALID_HARDWARE_HANDLE);
     }
 }
@@ -24290,9 +24154,6 @@ void sub__glrender(int32 method) {
 extern void SUB__GL();
 #    endif
 
-#    define GL_BGR 0x80E0
-#    define GL_BGRA 0x80E1
-
 /* reference
     struct hardware_img_struct{
     int32 w;
@@ -24314,15 +24175,12 @@ void free_hardware_img(int32 handle, int32 caller_id) {
     }
 
     if (hardware_img->dest_context_handle) {
-        GLuint context = (GLuint)hardware_img->dest_context_handle;
-        glDeleteFramebuffersEXT(1, &context);
+        Renderer_Get().DestroyRenderTarget(hardware_img->dest_context_handle);
     }
     if (hardware_img->depthbuffer_handle) {
-        GLuint depthbuffer_handle = (GLuint)hardware_img->depthbuffer_handle;
-        glDeleteFramebuffersEXT(1, &depthbuffer_handle);
+        Renderer_Get().DestroyDepthBuffer(hardware_img->depthbuffer_handle);
     }
-    GLuint texture = (GLuint)hardware_img->texture_handle;
-    glDeleteTextures(1, &texture);
+    Renderer_Get().DestroyTexture(hardware_img->texture_handle);
 
     // test reasset of hardware+img
     // hardware_img=(hardware_img_struct*)list_get(hardware_img_handles,handle);
@@ -24336,20 +24194,6 @@ void free_hardware_img(int32 handle, int32 caller_id) {
 
     list_remove(hardware_img_handles, handle);
 }
-
-/*
-    int32 new_hardware_frame(int32 x, int32 y){
-    int32 handle=new_hardware_frame_handle();
-    glBindTexture (GL_TEXTURE_2D, handle);
-    glTexImage2D (GL_TEXTURE_2D, 0, GL_RGBA, x, y, 0, GL_BGRA, GL_UNSIGNED_BYTE,
-   NULL); return handle;
-    }
-
-    void free_hardware_frame(int32 handle){
-    GLuint texture=(GLuint)handle;
-    glDeleteTextures(1, &texture);
-    }
-*/
 
 void prepare_environment_2d() { // called prior to rendering 2D content
 
@@ -24526,23 +24370,8 @@ int32 hardware_buffer_texcoords_count = 0;
 
 void hardware_buffer_flush() {
     if (hardware_buffer_vertices_count) {
-        // ref:
-        // http://stackoverflow.com/questions/5009014/draw-square-with-opengl-es-for-ios
-        if (hardware_buffer_vertices_count == hardware_buffer_texcoords_count) {
-            glVertexPointer(2, GL_FLOAT, 2 * sizeof(GL_FLOAT),
-                            hardware_buffer_vertices); // http://www.opengl.org/sdk/docs/man2/xhtml/glVertexPointer.xml
-            glTexCoordPointer(2, GL_FLOAT, 2 * sizeof(GL_FLOAT),
-                              hardware_buffer_texcoords); // http://www.opengl.org/sdk/docs/man2/xhtml/glTexCoordPointer.xml
-            glDrawArrays(GL_TRIANGLES, 0,
-                         hardware_buffer_vertices_count / 2); // start index, number of indexes
-        } else {
-            glVertexPointer(3, GL_FLOAT, 3 * sizeof(GL_FLOAT),
-                            hardware_buffer_vertices); // http://www.opengl.org/sdk/docs/man2/xhtml/glVertexPointer.xml
-            glTexCoordPointer(2, GL_FLOAT, 2 * sizeof(GL_FLOAT),
-                              hardware_buffer_texcoords); // http://www.opengl.org/sdk/docs/man2/xhtml/glTexCoordPointer.xml
-            glDrawArrays(GL_TRIANGLES, 0,
-                         hardware_buffer_vertices_count / 3); // start index, number of indexes
-        }
+        const int32 components = (hardware_buffer_vertices_count == hardware_buffer_texcoords_count) ? 2 : 3;
+        Renderer_Get().DrawTriangles(hardware_buffer_vertices, components, hardware_buffer_texcoords, hardware_buffer_vertices_count / components);
         hardware_buffer_vertices_count = 0;
         hardware_buffer_texcoords_count = 0;
     }
@@ -24556,28 +24385,7 @@ void set_smooth(int32 new_mode_shrunk, int32 new_mode_stretched) {
     if (new_mode_shrunk == current_mode_shrunk && new_mode_stretched == current_mode_stretched)
         return;
     hardware_buffer_flush();
-    if (new_mode_shrunk == SMOOTH_MODE__DONT_SMOOTH) {
-        if (render_state.source->PO2_fix == PO2_FIX__MIPMAPPED) {
-            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        } else {
-            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
-                            GL_NEAREST); // Use _MAPTRIANGLE's _SMOOTHSHRUNK to
-                                         // apply linear filtering here
-        }
-    }
-    if (new_mode_shrunk == SMOOTH_MODE__SMOOTH) {
-        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    }
-    if (new_mode_stretched == SMOOTH_MODE__DONT_SMOOTH) {
-        if (render_state.source->PO2_fix == PO2_FIX__MIPMAPPED) {
-            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        } else {
-            glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        }
-    }
-    if (new_mode_stretched == SMOOTH_MODE__SMOOTH) {
-        glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    }
+    Renderer_Get().SetTextureFilter(new_mode_shrunk, new_mode_stretched, render_state.source->PO2_fix);
     render_state.source->smooth_shrunk = new_mode_shrunk;
     render_state.source->smooth_stretched = new_mode_stretched;
 }
@@ -24588,14 +24396,7 @@ void set_texture_wrap(int32 new_mode) {
     if (new_mode == current_mode)
         return;
     hardware_buffer_flush();
-    if (new_mode == TEXTURE_WRAP_MODE__DONT_WRAP) {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    }
-    if (new_mode == TEXTURE_WRAP_MODE__WRAP) {
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
-    }
+    Renderer_Get().SetTextureWrap(new_mode);
     render_state.source->texture_wrap = new_mode;
 }
 
@@ -24605,19 +24406,8 @@ void set_alpha(int32 new_mode) {
     if (new_mode == current_mode)
         return;
     hardware_buffer_flush();
-    if (new_mode == ALPHA_MODE__DONT_BLEND) {
-        glDisable(GL_BLEND);
-    }
-    if (new_mode == ALPHA_MODE__BLEND) {
-        glEnable(GL_BLEND);
-        if (framebufferobjects_supported) {
-            // glBlendFuncSeparateEXT(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
-            // GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-            glBlendFuncSeparateEXT(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
-        } else {
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        }
-    }
+    if (new_mode != ALPHA_MODE__UNKNOWN)
+        Renderer_Get().SetAlpha(new_mode);
     render_state.use_alpha = new_mode;
 }
 
@@ -24628,21 +24418,8 @@ void set_depthbuffer(int32 new_mode) {
     if (new_mode == current_mode)
         return;
     hardware_buffer_flush();
-    if (new_mode == DEPTHBUFFER_MODE__OFF) {
-        glDisable(GL_DEPTH_TEST);
-        glAlphaFunc(GL_ALWAYS, 0);
-    }
-    if (new_mode == DEPTHBUFFER_MODE__ON) {
-        glEnable(GL_DEPTH_TEST);
-        glDepthMask(GL_TRUE);
-        glAlphaFunc(GL_GREATER, 0.001);
-        glEnable(GL_ALPHA_TEST);
-    }
-    if (new_mode == DEPTHBUFFER_MODE__LOCKED) {
-        glEnable(GL_DEPTH_TEST);
-        glDepthMask(GL_FALSE);
-        glAlphaFunc(GL_ALWAYS, 0);
-    }
+    if (new_mode != DEPTHBUFFER_MODE__UNKNOWN)
+        Renderer_Get().SetDepthBuffer(new_mode);
     render_state.depthbuffer_mode = new_mode;
 }
 
@@ -24652,19 +24429,8 @@ void set_cull_mode(int32 new_mode) {
     if (new_mode == current_mode)
         return;
     hardware_buffer_flush();
-    if (new_mode == CULL_MODE__NONE) {
-        glDisable(GL_CULL_FACE);
-    }
-    if (new_mode == CULL_MODE__CLOCKWISE_ONLY) {
-        glFrontFace(GL_CW);
-        if (current_mode != CULL_MODE__ANTICLOCKWISE_ONLY)
-            glEnable(GL_CULL_FACE);
-    }
-    if (new_mode == CULL_MODE__ANTICLOCKWISE_ONLY) {
-        glFrontFace(GL_CCW);
-        if (current_mode != CULL_MODE__CLOCKWISE_ONLY)
-            glEnable(GL_CULL_FACE);
-    }
+    if (new_mode != CULL_MODE__UNKNOWN)
+        Renderer_Get().SetCull(new_mode, current_mode);
     render_state.cull_mode = new_mode;
 }
 
@@ -24676,28 +24442,7 @@ void set_view(int32_t new_mode) { // set view can only be called after the corre
         return;
     hardware_buffer_flush();
     if (new_mode == VIEW_MODE__RESET) {
-        glDisable(GL_TEXTURE_2D);
-        glDisable(GL_ALPHA_TEST);
-        glDisable(GL_BLEND);
-        glDisable(GL_COLOR_MATERIAL);
-        glDisable(GL_DEPTH_TEST);
-        glDepthMask(GL_TRUE);
-        glDisable(GL_LIGHTING);
-        glFrontFace(GL_CCW);
-        glCullFace(GL_BACK);
-        glDisable(GL_CULL_FACE);
-        glDisableClientState(GL_VERTEX_ARRAY);
-        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-        glAlphaFunc(GL_ALWAYS, 0);
-        if (framebufferobjects_supported)
-            glBindFramebufferEXT(GL_FRAMEBUFFER, 0);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        glClear(GL_DEPTH_BUFFER_BIT);
-        glColor4f(1.f, 1.f, 1.f, 1.f);
-        glMatrixMode(GL_PROJECTION);
-        glLoadIdentity();
-        glMatrixMode(GL_MODELVIEW);
-        glLoadIdentity();
+        Renderer_Get().ResetState();
         // invalidate current states
         set_alpha(ALPHA_MODE__UNKNOWN);
         set_depthbuffer(DEPTHBUFFER_MODE__UNKNOWN);
@@ -24707,182 +24452,52 @@ void set_view(int32_t new_mode) { // set view can only be called after the corre
         new_mode = VIEW_MODE__UNKNOWN; // resets are performed before unknown
                                        // operations are executed
     }
-    if (new_mode == VIEW_MODE__2D) {
-        if (current_mode != VIEW_MODE__3D) {
-            glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-            glDisable(GL_COLOR_MATERIAL);
-            glDisable(GL_LIGHTING);
+    if (new_mode == VIEW_MODE__2D || new_mode == VIEW_MODE__3D) {
+        if (current_mode != VIEW_MODE__2D && current_mode != VIEW_MODE__3D) {
+            Renderer_Get().BeginTriangles();
             set_alpha(ALPHA_MODE__BLEND);
-            glEnable(GL_TEXTURE_2D);
-            glEnableClientState(GL_VERTEX_ARRAY);
-            glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-            glCullFace(GL_BACK);
         }
 
-        if (render_state.dest_handle == 0) {
-            static int32 dst_w, dst_h;
-            static int32 vp_w, vp_h;
+        const bool is_window = (render_state.dest_handle == 0);
+        int32 dst_w, dst_h;
+        int32 vp_w, vp_h;
 
+        if (is_window) {
             dst_w = environment__window_width;
             dst_h = environment__window_height;
 
             auto framebuffer_size = GLUTEmu_WindowGetFramebufferSize();
             vp_w = (framebuffer_size.first > 0) ? framebuffer_size.first : dst_w;
             vp_h = (framebuffer_size.second > 0) ? framebuffer_size.second : dst_h;
-
-            // alert(dst_w);
-            // alert(dst_h);
-
-            glMatrixMode(GL_PROJECTION);
-            glLoadIdentity();
-            glOrtho(0.0, dst_w, 0.0, dst_h, -1.0, 1.0);
-            glMatrixMode(GL_MODELVIEW);
-            glLoadIdentity();
-            glScalef(1, -1, 1);         // flip vertically
-            glTranslatef(0, -dst_h, 0); // move to new vertical position
-            glViewport(0, 0, vp_w, vp_h);
-
         } else {
-            static hardware_img_struct *hardware_img;
-            hardware_img = (hardware_img_struct *)list_get(hardware_img_handles, render_state.dest_handle);
-            glMatrixMode(GL_PROJECTION);
-            glLoadIdentity();
-            gluOrtho2D(0, hardware_img->w, 0, hardware_img->h);
-            glMatrixMode(GL_MODELVIEW);
-            glLoadIdentity();
-            glViewport(0, 0, hardware_img->w, hardware_img->h);
+            auto hardware_img = (hardware_img_struct *)list_get(hardware_img_handles, render_state.dest_handle);
+            vp_w = dst_w = hardware_img->w;
+            vp_h = dst_h = hardware_img->h;
         }
-    }
-    if (new_mode == VIEW_MODE__3D) {
-        if (current_mode != VIEW_MODE__2D) {
-            glColor4f(1.f, 1.f, 1.f, 1.f);
-            glDisable(GL_COLOR_MATERIAL);
-            glDisable(GL_LIGHTING);
-            set_alpha(ALPHA_MODE__BLEND);
-            glEnable(GL_TEXTURE_2D);
-            glEnableClientState(GL_VERTEX_ARRAY);
-            glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-            glCullFace(GL_BACK);
-        }
-        if (render_state.dest_handle == 0) {
-            static int32 dst_w, dst_h;
-            static int32 vp_w, vp_h;
-            dst_w = environment__window_width;
-            dst_h = environment__window_height;
 
-            auto framebuffer_size = GLUTEmu_WindowGetFramebufferSize();
-            vp_w = (framebuffer_size.first > 0) ? framebuffer_size.first : dst_w;
-            vp_h = (framebuffer_size.second > 0) ? framebuffer_size.second : dst_h;
-
-            glViewport(0, 0, (GLsizei)vp_w, (GLsizei)vp_h);
-            glMatrixMode(GL_PROJECTION);
-            glLoadIdentity();
-
+        if (new_mode == VIEW_MODE__2D) {
+            Renderer_Get().SetView2D(dst_w, dst_h, vp_w, vp_h, is_window);
+        } else {
             // note: the max FOV is 90-degrees (this maximum applies to the
             // longest screen dimension)
-            float fov;
-            if (environment_2d__screen_scaled_width > environment_2d__screen_scaled_height) {
-                fov = 90.0f * ((float)environment__window_width / (float)environment_2d__screen_scaled_width);
+            float fov = 90.0f;
+            if (is_window) {
+                if (environment_2d__screen_scaled_width > environment_2d__screen_scaled_height) {
+                    fov = 90.0f * ((float)environment__window_width / (float)environment_2d__screen_scaled_width);
+                    // convert fov from horizontal to vertical
+                    fov = fov * ((float)dst_h / (float)dst_w);
+                } else {
+                    fov = 90.0f * ((float)environment__window_height / (float)environment_2d__screen_scaled_height);
+                }
+            } else if (dst_w > dst_h) {
                 // convert fov from horizontal to vertical
                 fov = fov * ((float)dst_h / (float)dst_w);
-            } else {
-                fov = 90.0f * ((float)environment__window_height / (float)environment_2d__screen_scaled_height);
             }
-            gluPerspective(fov, (GLfloat)dst_w / (GLfloat)dst_h, 0.1,
-                           10000.0); // Set the Field of view angle (in
-                                     // degrees), the aspect ratio of our
-                                     // window, and the new and far planes
-            glMatrixMode(GL_MODELVIEW);
-            glLoadIdentity();
-        } else {
-
-            static hardware_img_struct *hardware_img;
-            hardware_img = (hardware_img_struct *)list_get(hardware_img_handles, render_state.dest_handle);
-
-            static int32 dst_w, dst_h;
-            dst_w = hardware_img->w;
-            dst_h = hardware_img->h;
-            glViewport(0, 0, (GLsizei)dst_w, (GLsizei)dst_h);
-            glMatrixMode(GL_PROJECTION);
-            glLoadIdentity();
-            glScalef(1.0, -1.0, 1.0);
-            // note: the max FOV is 90-degrees (this maximum applies to the
-            // longest screen dimension)
-            float fov;
-            if (dst_w > dst_h) {
-                fov = 90.0f;
-                // convert fov from horizontal to vertical
-                fov = fov * ((float)dst_h / (float)dst_w);
-            } else {
-                fov = 90.0f;
-            }
-            gluPerspective(fov, (GLfloat)dst_w / (GLfloat)dst_h, 0.1,
-                           10000.0); // Set the Field of view angle (in
-                                     // degrees), the aspect ratio of our
-                                     // window, and the new and far planes
-            glMatrixMode(GL_MODELVIEW);
-            glLoadIdentity();
-            // alert("3D rendering onto FBO not supported yet");
+            Renderer_Get().SetView3D(dst_w, dst_h, vp_w, vp_h, fov, is_window);
         }
     }
     render_state.view_mode = new_mode;
 } // change_render_state
-
-#    ifdef DEPENDENCY_GL
-// Our own layers are drawn with the fixed-function pipeline and client side
-// arrays. Anything SUB _GL left active which overrides these must be turned off,
-// otherwise the layers vanish or their array pointers are taken as buffer offsets.
-static void reset_modern_gl_state() {
-    if (GLAD_GL_VERSION_2_0) {
-        glUseProgram(0);
-        glBlendEquation(GL_FUNC_ADD);
-    }
-    if (GLAD_GL_VERSION_4_1)
-        glBindProgramPipeline(0);
-    if (GLAD_GL_VERSION_3_0) {
-        glBindVertexArray(0);
-        glDisable(GL_RASTERIZER_DISCARD);
-        glDisable(GL_FRAMEBUFFER_SRGB);
-    }
-    if (GLAD_GL_VERSION_2_0) {
-        static GLint attributes = 0;
-        if (!attributes)
-            glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &attributes);
-        for (GLint i = 0; i < attributes; i++)
-            glDisableVertexAttribArray(i);
-    }
-    if (GLAD_GL_VERSION_1_5) {
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-    }
-    if (GLAD_GL_VERSION_2_1) {
-        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
-    }
-    if (framebufferobjects_supported)
-        glBindFramebufferEXT(GL_FRAMEBUFFER, 0);
-    if (GLAD_GL_VERSION_1_3) {
-        static GLint units = 0;
-        if (!units)
-            glGetIntegerv(GL_MAX_TEXTURE_UNITS, &units);
-        for (GLint i = units - 1; i >= 0; i--) { // ends with unit 0 being active
-            glActiveTexture(GL_TEXTURE0 + i);
-            glDisable(GL_TEXTURE_CUBE_MAP);
-            glDisable(GL_TEXTURE_3D);
-            glClientActiveTexture(GL_TEXTURE0 + i);
-            if (i) {
-                glDisable(GL_TEXTURE_2D);
-                glDisable(GL_TEXTURE_1D);
-                glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-            }
-        }
-        glActiveTexture(GL_TEXTURE0);
-        glClientActiveTexture(GL_TEXTURE0);
-    }
-    if (GLAD_GL_VERSION_3_3)
-        glBindSampler(0, 0);
-}
-#    endif
 
 void set_render_source(int32 new_handle) {
     if (new_handle == INVALID_HARDWARE_HANDLE) {
@@ -24902,13 +24517,13 @@ void set_render_source(int32 new_handle) {
     hardware_img = (hardware_img_struct *)list_get(hardware_img_handles, new_handle);
     if (hardware_img->texture_handle == 0)
         hardware_img_buffer_to_texture(new_handle);
-    glBindTexture(GL_TEXTURE_2D, hardware_img->texture_handle);
+    Renderer_Get().BindTexture(hardware_img->texture_handle);
     render_state.source_handle = new_handle;
     render_state.source = &hardware_img->source_state;
 
     // note: some older systems require calling glTexParameterf after textures
     // are rebound
-    if (framebufferobjects_supported == 0) {
+    if (!Renderer_Get().SupportsRenderTargets()) {
         render_state.source->smooth_shrunk = SMOOTH_MODE__UNKNOWN;
         render_state.source->smooth_stretched = SMOOTH_MODE__UNKNOWN;
     }
@@ -24929,8 +24544,7 @@ void set_render_dest(int32 new_handle) {
     hardware_buffer_flush();
     set_view(VIEW_MODE__UNKNOWN);
     if (new_handle == 0) {
-        if (framebufferobjects_supported)
-            glBindFramebufferEXT(GL_FRAMEBUFFER, 0);
+        Renderer_Get().BindRenderTarget(0);
         render_state.dest = &dest_render_state0;
     } else {
         static hardware_img_struct *hardware_img;
@@ -24940,22 +24554,11 @@ void set_render_dest(int32 new_handle) {
             hardware_img_buffer_to_texture(new_handle);
         // does it have a dest context/FBO? if not create one
         if (hardware_img->dest_context_handle == 0) {
-
-            static GLuint framebuffer_handle;
-            framebuffer_handle = 0;
-            glGenFramebuffersEXT(1, &framebuffer_handle);
-            glBindFramebufferEXT(GL_FRAMEBUFFER, framebuffer_handle);
-            hardware_img->dest_context_handle = framebuffer_handle;
-            glFramebufferTexture2DEXT(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, hardware_img->texture_handle, 0);
-
-            // glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
-            // glClear(GL_COLOR_BUFFER_BIT);
-            glColor4f(1.f, 1.f, 1.f, 1.f);
-
+            hardware_img->dest_context_handle = Renderer_Get().CreateRenderTarget(hardware_img->texture_handle);
             set_render_source(INVALID_HARDWARE_HANDLE);
 
         } else {
-            glBindFramebufferEXT(GL_FRAMEBUFFER, hardware_img->dest_context_handle);
+            Renderer_Get().BindRenderTarget(hardware_img->dest_context_handle);
         }
         render_state.dest = &hardware_img->dest_state;
     }
@@ -25323,7 +24926,7 @@ void clear_depthbuffer(int32 dst_img) {
     if (dst_img > 0) {
         hardware_img_requires_depthbuffer((hardware_img_struct *)list_get(hardware_img_handles, dst_img));
     }
-    glClear(GL_DEPTH_BUFFER_BIT);
+    Renderer_Get().ClearDepth();
 }
 
 void hardware_img_tri3d(float dst_x1, float dst_y1, float dst_z1, float dst_x2, float dst_y2, float dst_z2, float dst_x3, float dst_y3, float dst_z3,
@@ -25432,7 +25035,7 @@ void hardware_img_tri3d(float dst_x1, float dst_y1, float dst_z1, float dst_x2, 
 static int32 software_screen_hardware_frame = 0;
 
 // HiDPI: when the desktop scale is fractional (125%, 150%, ...) and the program has not asked for any scaling
-// of its own, the logical-to-physical step done by glViewport would stretch the screen with nearest-neighbour
+// of its own, the logical-to-physical step done by the viewport would stretch the screen with nearest-neighbour
 // sampling, so some pixels end up 1 physical pixel wide and others 2 (uneven, wobbly text in the IDE).
 // "Sharp bilinear" avoids that: scale up by a whole number with nearest-neighbour into an off-screen texture,
 // then let linear filtering shrink it to the final size. Only the edges between pixels get blended.
@@ -25460,7 +25063,7 @@ static int32 display_dpi_prescale_factor() {
     if (std::fabs(sx - std::round(sx)) < epsilon && std::fabs(sy - std::round(sy)) < epsilon)
         return 0; // 100%, 200%, 300%...: nearest-neighbour is already exact
     const auto factor = (int32)std::ceil(std::max(sx, sy) - epsilon);
-    if (factor < 2 || !framebufferobjects_supported)
+    if (factor < 2 || !Renderer_Get().SupportsRenderTargets())
         return 1; // shrinking, or no off-screen rendering: plain linear filtering
     return factor;
 }
@@ -25606,7 +25209,7 @@ void GLUT_DISPLAY_REQUEST() {
 
         if (level == 0) {
             set_render_dest(0);
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+            Renderer_Get().ClearColorAndDepth();
         } else {
 
             if (level == displayorder_glrender) {
@@ -25630,7 +25233,7 @@ void GLUT_DISPLAY_REQUEST() {
                 sub_gl_called = 1;
                 SUB__GL();
                 sub_gl_called = 0;
-                reset_modern_gl_state();
+                Renderer_Get().EndUserCode();
             abort_gl:;
                 display_lock_released = display_lock_confirmed;
 

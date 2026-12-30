@@ -7,6 +7,7 @@
 #include "logging.h"
 #include "main-thread.h"
 #include "mouse.h"
+#include "renderer.h"
 #include "thread.h"
 #include "window.h"
 #include <cstdint>
@@ -14,8 +15,6 @@
 
 // FIXME: These extern variable and function definitions should probably go
 // somewhere more global so that they can be referenced by libqb.cpp
-extern int32_t framebufferobjects_supported;
-
 extern void MAIN_LOOP(void *);
 extern void GLUT_EXIT_FUNC();
 extern void GLUT_DISPLAY_REQUEST();
@@ -59,17 +58,7 @@ static void initialize_glut() {
         exit(EXIT_FAILURE);
     }
 
-    if (GLAD_GL_EXT_framebuffer_object) {
-        framebufferobjects_supported = 1;
-
-        libqb_log_trace("GLAD_GL_EXT_framebuffer_object supported");
-    }
-
-    // GLFW_TODO: check implementation - glutInitDisplayMode(GLUT_RGB | GLUT_DOUBLE | GLUT_DEPTH | GLUT_MULTISAMPLE);
-    glEnable(GL_MULTISAMPLE);
-    glEnable(GL_DEPTH_TEST);
-    glDepthFunc(GL_LESS);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    Renderer_Get().Initialize();
 
     GLUTEmu_WindowSetCloseFunction(GLUT_EXIT_FUNC);
     GLUTEmu_WindowSetFramebufferResizedFunction(GLUT_FRAMEBUFFER_RESIZE_FUNC);
