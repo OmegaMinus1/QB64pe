@@ -35,6 +35,7 @@ int32_t fullscreen_smooth = 0;
 bool resize_snapback = true;
 int32_t ScreenResizeScale = 0;
 int32_t ScreenResize = 0;
+int32_t GLVersion = 0; // $GLVERSION, 41 is OpenGL 4.1
 int32_t full_screen = 0;      // 0,1(stretched/closest),2(1:1)
 int32_t full_screen_set = -1; // 0(windowed),1(stretched/closest),2(1:1)
 

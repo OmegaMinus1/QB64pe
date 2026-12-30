@@ -50,7 +50,7 @@ FUNCTION glNeeds (major AS LONG, minor AS LONG)
     version$ = _glGetString(_GL_VERSION)
     glNeeds = -1
     IF VAL(LEFT$(version$, 3)) * 10 + .5 < major * 10 + minor THEN
-        glError$ = "This needs OpenGL" + STR$(major) + "." + _TOSTR$(minor) + ", but you have " + version$
+        glError$ = "This needs OpenGL" + STR$(major) + "." + _TOSTR$(minor) + ", but you have " + LEFT$(version$, 3)
         glNeeds = 0
     END IF
 END FUNCTION

@@ -3,6 +3,7 @@
 'arrays, transform feedback, occlusion queries, separate shader programs, multi
 'draw indirect, program inspection and debug messages (OpenGL 4.5)
 OPTION _EXPLICIT
+$GLVERSION:4.5
 '$INCLUDE:'gl_helpers.bi'
 DIM SHARED report$, finished AS LONG
 

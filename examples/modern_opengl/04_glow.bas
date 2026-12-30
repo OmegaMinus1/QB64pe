@@ -2,6 +2,7 @@
 'Shows: framebuffers, multisampling, several outputs per shader, HDR textures,
 'renderbuffers, blitting and full screen passes (OpenGL 3.3)
 OPTION _EXPLICIT
+$GLVERSION:3.3
 '$INCLUDE:'gl_helpers.bi'
 DIM SHARED glow AS LONG
 glow = -1

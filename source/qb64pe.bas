@@ -180,6 +180,7 @@ DIM SHARED ErrorLocationMode AS RCStateVar
 DIM SHARED CheckingOn
 DIM SHARED ScreenHideOn
 DIM SHARED ResizeOn, ResizeScale
+DIM SHARED GLVersion AS LONG
 
 DIM SHARED OptMax AS LONG
 OptMax = 256
@@ -1417,6 +1418,7 @@ HashAdd "WHILE", f, 0
 CheckingOn = 1
 ScreenHideOn = 0
 ResizeOn = 0: ResizeScale = 0
+GLVersion = 0
 ResolveStaticFunctions = 0
 dynamiclibrary = 0
 dimsfarray = 0
@@ -3764,6 +3766,22 @@ DO
         IF a3u$ = "$RESIZE:SMOOTH" THEN
             layout$ = SCase$("$Resize:Smooth")
             ResizeOn = 1: ResizeScale = 2
+            GOTO finishednonexec
+        END IF
+
+        IF LEFT$(a3u$, 10) = "$GLVERSION" THEN
+            'The OpenGL version needed by SUB _GL. If given more than once the highest counts,
+            'so an included library can have its own.
+            'It makes a difference on macOS only, where versions above 2.1 are something separate.
+            GLVersionText$ = LTRIM$(RTRIM$(MID$(a3u$, 11)))
+            IF LEFT$(GLVersionText$, 1) <> ":" THEN a$ = "Expected $GLVERSION:major.minor": GOTO errmes
+            GLVersionText$ = LTRIM$(MID$(GLVersionText$, 2))
+            IF LEN(GLVersionText$) <> 3 OR INSTR(" 1.0 1.1 1.2 1.3 1.4 1.5 2.0 2.1 3.0 3.1 3.2 3.3 4.0 4.1 4.2 4.3 4.4 4.5 4.6 ", " " + GLVersionText$ + " ") = 0 THEN
+                a$ = "Expected an OpenGL version from 1.0 to 4.6 after $GLVERSION:": GOTO errmes
+            END IF
+            GLVersionNumber = VAL(LEFT$(GLVersionText$, 1)) * 10 + VAL(RIGHT$(GLVersionText$, 1))
+            IF GLVersionNumber > GLVersion THEN GLVersion = GLVersionNumber
+            layout$ = SCase$("$GLVersion:") + GLVersionText$
             GOTO finishednonexec
         END IF
 
@@ -13445,6 +13463,9 @@ END IF
 bh = OpenBuffer&("A", tmpdir$ + "dyninfo.txt")
 IF ResizeOn THEN
     WriteBufLine bh, "ScreenResize=1;"
+END IF
+IF GLVersion THEN
+    WriteBufLine bh, "GLVersion=" + _TOSTR$(GLVersion) + ";"
 END IF
 IF ResizeScale THEN
     WriteBufLine bh, "ScreenResizeScale=" + _TOSTR$(ResizeScale) + ";"

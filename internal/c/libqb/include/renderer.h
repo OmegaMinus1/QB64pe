@@ -81,6 +81,8 @@ class Renderer {
 
     // Provides a clean state with the window as target. All modes, bindings and views are lost.
     virtual void ResetState() = 0;
+    // Called right before and after SUB _GL
+    virtual void BeginUserCode() {}
     // Turns off everything user code may have left active which interferes with our drawing
     virtual void EndUserCode() = 0;
 };

@@ -2,6 +2,7 @@
 'triangles where they are close to the viewer.
 'Shows: tessellation and geometry shaders, patches (OpenGL 4.0)
 OPTION _EXPLICIT
+$GLVERSION:4.0
 '$INCLUDE:'gl_helpers.bi'
 DIM SHARED wire AS LONG, detail AS SINGLE
 wire = -1: detail = 24

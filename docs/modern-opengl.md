@@ -252,7 +252,20 @@ IF VAL(LEFT$(_glGetString(_GL_VERSION), 3)) < 3.3 THEN problem$ = "This program 
 | 4.3 | Compute shaders, shader storage buffers, debug messages |
 | 4.4, 4.5 | Persistent buffers, direct state access |
 
-[glext.h](../internal/c/parts/core/gl_header_for_parsing/glext.h) lists all commands and constants by version. macOS is expected to offer OpenGL 2.1 only.
+[glext.h](../internal/c/parts/core/gl_header_for_parsing/glext.h) lists all commands and constants by version.
+
+### macOS
+
+macOS has OpenGL 2.1 for programs using old style commands such as `_glBegin`, and OpenGL 4.1 for those which don't. By default you get 2.1. For the newer one, put the version your program needs at the top:
+
+```basic
+$GLVERSION:3.3
+```
+
+- **Everything old is gone** from `SUB _GL` then: `_glBegin`, `_glVertex`, `_glMatrixMode`, `_glLight`, `_glEnable _GL_TEXTURE_2D` and so on only cause an OpenGL error. Use shaders, buffers and a vertex array for all drawing, and start your shaders with `#version 330 core` or higher. Triangles are possible, `_GL_QUADS` are not.
+- You get the newest version there is, which is 4.1. So still check the version if you need more. Compute shaders and everything else added after 4.1 are not available.
+- Versions up to 2.1 change nothing. If the line is there more than once, for example in an included file, the highest version counts.
+- Other systems ignore it, as their drivers offer old and new commands together. It is good to have the line anyway, so your program works on macOS too.
 
 ## Finding errors
 

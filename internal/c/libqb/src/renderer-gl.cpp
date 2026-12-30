@@ -11,6 +11,7 @@
 #include "gui.h"
 #include "logging.h"
 #include "renderer.h"
+#include "window.h"
 
 #ifdef QB64_WINDOWS
 #    include <windows.h> // required by glu.h
@@ -18,6 +19,8 @@
 #include <glad/gl.h>
 #ifdef QB64_MACOSX
 #    include <OpenGL/glu.h>
+
+#    include "mac-core-gl.h"
 #else
 #    include <GL/glu.h>
 #endif
@@ -330,10 +333,23 @@ class RendererGL final : public Renderer {
         glLoadIdentity();
     }
 
+#ifdef QB64_MACOSX
+    void BeginUserCode() override {
+        core_active = (GLVersion > 21) && core.Begin();
+    }
+#endif
+
     // Our own layers are drawn with the fixed-function pipeline and client side
     // arrays. Anything SUB _GL left active which overrides these must be turned off,
     // otherwise the layers vanish or their array pointers are taken as buffer offsets.
     void EndUserCode() override {
+#ifdef QB64_MACOSX
+        if (core_active) { // the state of the window was not touched
+            core.End();
+            core_active = false;
+            return;
+        }
+#endif
         if (GLAD_GL_VERSION_2_0) {
             glUseProgram(0);
             glBlendEquation(GL_FUNC_ADD);
@@ -394,6 +410,10 @@ class RendererGL final : public Renderer {
 
     bool framebufferobjects_supported = false;
     bool depth_locked = false;
+#ifdef QB64_MACOSX
+    MacCoreGL core;
+    bool core_active = false;
+#endif
 };
 
 Renderer &Renderer_GetOpenGL() {

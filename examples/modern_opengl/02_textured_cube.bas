@@ -2,6 +2,7 @@
 'Shows: index buffers, matrices, textures from an _IMAGE, mipmaps, sampler
 'objects (OpenGL 3.3)
 OPTION _EXPLICIT
+$GLVERSION:3.3
 '$INCLUDE:'gl_helpers.bi'
 
 SCREEN _NEWIMAGE(800, 600, 32)

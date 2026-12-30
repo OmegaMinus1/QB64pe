@@ -12,7 +12,7 @@ Seven programs using shaders and other features newer than OpenGL 1.1. They get 
 | [06_tessellation.bas](06_tessellation.bas) | A landscape which gets finer close to the viewer | Tessellation and geometry shaders | 4.0 |
 | [07_feature_tour.bas](07_feature_tour.bas) | A printed report | Direct state access, persistent buffers, fences, texture arrays, transform feedback, queries, program pipelines, debug log | 4.5 |
 
-If your graphics driver is too old for a program, it tells you and quits.
+If your graphics driver is too old for a program, it tells you and quits. On macOS, 05 and 07 can not run, as it has OpenGL 4.1 at most.
 
 ## Running
 
@@ -22,7 +22,7 @@ Open a program in the IDE and press F5, or compile it from the QB64-PE folder. O
 qb64pe.exe -x examples\modern_opengl\01_shader_triangle.bas -o triangle.exe
 ```
 
-These only work with a QB64-PE which has the newer `_gl` commands. Others stop with a compile error.
+These only work with a QB64-PE which has the newer `_gl` commands and `$GLVERSION`. Others stop with a compile error.
 
 ## Controls
 

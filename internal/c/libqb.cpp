@@ -25238,6 +25238,7 @@ void GLUT_DISPLAY_REQUEST() {
                     qbevent = 1;
                     Sleep(0);
                 }
+                Renderer_Get().BeginUserCode();
                 sub_gl_called = 1;
                 SUB__GL();
                 sub_gl_called = 0;

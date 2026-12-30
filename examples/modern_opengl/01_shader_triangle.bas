@@ -1,6 +1,7 @@
 'The smallest useful shader program: a spinning triangle.
 'Shows: shaders, uniforms, vertex buffers and vertex arrays (OpenGL 3.3)
 OPTION _EXPLICIT
+$GLVERSION:3.3
 '$INCLUDE:'gl_helpers.bi'
 
 SCREEN _NEWIMAGE(800, 600, 32)

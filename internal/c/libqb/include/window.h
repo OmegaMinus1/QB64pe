@@ -16,6 +16,7 @@ extern int32_t fullscreen_smooth;
 extern bool resize_snapback;
 extern int32_t ScreenResizeScale;
 extern int32_t ScreenResize;
+extern int32_t GLVersion;
 extern int32_t full_screen;
 extern int32_t full_screen_set;
 extern int32_t screen_hide;

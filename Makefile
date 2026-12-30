@@ -272,7 +272,7 @@ ifeq ($(OS),win)
 endif
 
 ifeq ($(OS),osx)
-	CXXLIBS += -framework OpenGL -framework IOKit -framework Cocoa -framework CoreVideo -framework ApplicationServices -framework CoreFoundation -framework QuartzCore
+	CXXLIBS += -framework OpenGL -framework IOKit -framework Cocoa -framework CoreVideo -framework ApplicationServices -framework CoreFoundation -framework QuartzCore -framework IOSurface
 
 	# OSX doesn't strip using objcopy, so we're using `-s` instead
 	ifneq ($(STRIP_SYMBOLS),n)

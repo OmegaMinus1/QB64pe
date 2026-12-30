@@ -71,6 +71,11 @@ $(PATH_LIBQB)/src/window-surface-gl.o: $(PATH_LIBQB)/include/win-wgl-surface.h
 $(PATH_LIBQB)/src/window-surface-gl.o $(PATH_LIBQB)/src/window-surface-vk.o: $(PATH_LIBQB)/include/win-child-window.h
 endif
 
+# The same goes for the additional OpenGL context on macOS
+ifeq ($(OS),osx)
+$(PATH_LIBQB)/src/renderer-gl.o: $(PATH_LIBQB)/include/mac-core-gl.h
+endif
+
 # The native-damage query is shared by the window owner and refresh wrapper.
 $(PATH_LIBQB)/src/glut-emu.o $(PATH_LIBQB)/src/main-thread-gui.o $(PATH_LIBQB)/src/window-gui.o: $(PATH_LIBQB)/include/glut-emu.h
 

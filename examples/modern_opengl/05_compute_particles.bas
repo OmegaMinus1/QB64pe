@@ -2,6 +2,7 @@
 'Shows: compute shaders, shader storage buffers, memory barriers, indirect
 'drawing and additive blending (OpenGL 4.3)
 OPTION _EXPLICIT
+$GLVERSION:4.3
 '$INCLUDE:'gl_helpers.bi'
 CONST PARTICLES = 200000
 DIM SHARED AS SINGLE mouseX, mouseY

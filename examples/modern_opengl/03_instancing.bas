@@ -2,6 +2,7 @@
 'Shows: instanced drawing, per-instance attributes, uniform buffers and
 'measuring the graphics card's time with a query (OpenGL 3.3)
 OPTION _EXPLICIT
+$GLVERSION:3.3
 '$INCLUDE:'gl_helpers.bi'
 CONST GRID = 100
 DIM SHARED gpuTime AS _UNSIGNED _INTEGER64
