@@ -66,6 +66,15 @@ These libraries are pulled in if `_LOADIMAGE()` or `_SAVEIMAGE()` functionality 
 | MMPX | MIT | license_mmpx.txt | internal/c/parts/video/image/pixelscalers/ |
 | Super-xBR | MIT | license_hqx.txt | internal/c/parts/video/image/pixelscalers/ |
 
+## 3D Model Support
+
+These libraries are pulled in if `$ASSIMP` is used.
+
+| Library | License | License file | Location |
+| :------ | :-----: | :----------- | :------- |
+| Assimp, with pugixml, RapidJSON, utf8cpp, earcut.hpp, stb_image and unzip | BSD-3-Clause, MIT, Boost, ISC, Public Domain, zlib | license_assimp.txt | internal/c/parts/model/assimp/ |
+| miniz | MIT | license_miniz.txt | internal/c/parts/data/ |
+
 ## Font Support
 
 These libraries are pulled in if `_LOADFONT()` functionality is used.

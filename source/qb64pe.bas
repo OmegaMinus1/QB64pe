@@ -108,6 +108,7 @@ CONST DEPENDENCY_SCREENIMAGE = 9: DEPENDENCY_LAST = DEPENDENCY_LAST + 1
 CONST DEPENDENCY_DEVICEINPUT = 10: DEPENDENCY_LAST = DEPENDENCY_LAST + 1 'removes support for gamepad input if not present
 CONST DEPENDENCY_ZLIB = 11: DEPENDENCY_LAST = DEPENDENCY_LAST + 1 'ZLIB library linkage, if desired, for compression/decompression.
 CONST DEPENDENCY_EMBED = 12: DEPENDENCY_LAST = DEPENDENCY_LAST + 1 '$EMBED stuff, trigger make of internal\temp\embedded.cpp
+CONST DEPENDENCY_ASSIMP = 13: DEPENDENCY_LAST = DEPENDENCY_LAST + 1 '$ASSIMP, the library which reads 3D models
 
 
 
@@ -3782,6 +3783,13 @@ DO
             GLVersionNumber = VAL(LEFT$(GLVersionText$, 1)) * 10 + VAL(RIGHT$(GLVersionText$, 1))
             IF GLVersionNumber > GLVersion THEN GLVersion = GLVersionNumber
             layout$ = SCase$("$GLVersion:") + GLVersionText$
+            GOTO finishednonexec
+        END IF
+
+        IF a3u$ = "$ASSIMP" THEN
+            'Compiles Assimp into the program, for the C++ headers of a DECLARE LIBRARY
+            SetDependency DEPENDENCY_ASSIMP
+            layout$ = SCase$("$Assimp")
             GOTO finishednonexec
         END IF
 
@@ -14045,6 +14053,7 @@ IF DEPENDENCY(DEPENDENCY_LOADFONT) THEN makedeps$ = makedeps$ + " DEP_FONT=y"
 IF DEPENDENCY(DEPENDENCY_DEVICEINPUT) THEN makedeps$ = makedeps$ + " DEP_DEVICEINPUT=y"
 IF DEPENDENCY(DEPENDENCY_ZLIB) THEN makedeps$ = makedeps$ + " DEP_ZLIB=y"
 IF DEPENDENCY(DEPENDENCY_EMBED) THEN makedeps$ = makedeps$ + " DEP_EMBED=y"
+IF DEPENDENCY(DEPENDENCY_ASSIMP) THEN makedeps$ = makedeps$ + " DEP_ASSIMP=y"
 IF GetRCStateVar(ConsoleOn) THEN makedeps$ = makedeps$ + " DEP_CONSOLE=y"
 'ExeIconSet is not boolean, but a line number
 IF ExeIconSet <> 0 OR VersionInfoSet THEN makedeps$ = makedeps$ + " DEP_ICON_RC=y"

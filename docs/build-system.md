@@ -128,6 +128,7 @@ These flags controls whether certain dependencies are compiled in or not. All of
 | `DEP_FONT` | Enables various `_FONT` related support. |
 | `DEP_DEVICEINPUT` | Enables game controller input support. |
 | `DEP_ZLIB` | Adds `_DEFLATE` and `_INFLATE` support. |
+| `DEP_ASSIMP` | Adds the Assimp library for reading 3D models, for programs with `$ASSIMP`. Also puts its headers on the include path. |
 | `DEP_EMBED` | Compiles in data embedded via `$EMBED` statements. |
 | `DEP_CONSOLE` | On Windows, this gives the program console support (graphical support is still allowed) |
 | `DEP_CONSOLE_ONLY` | Same as `DEP_CONSOLE`, but also removes GLUT and graphics support. |

@@ -448,6 +448,7 @@ include $(PATH_INTERNAL_C)/parts/video/image/build.mk
 include $(PATH_INTERNAL_C)/parts/gui/build.mk
 include $(PATH_INTERNAL_C)/parts/network/http/build.mk
 include $(PATH_INTERNAL_C)/parts/data/build.mk
+include $(PATH_INTERNAL_C)/parts/model/build.mk
 include $(PATH_INTERNAL_C)/parts/os/clipboard/build.mk
 
 .PHONY: all clean
@@ -561,7 +562,14 @@ else
 	EXE_LIBS += $(AUDIO_STUB_OBJS)
 endif
 
-ifneq ($(filter y,$(DEP_ZLIB) $(DEP_AUDIO_MINIAUDIO)),)
+ifneq ($(filter y,$(DEP_ASSIMP)),)
+	EXE_LIBS += $(ASSIMP_LIB)
+	CXXFLAGS += $(ASSIMP_CXXFLAGS)
+
+	LICENSE_IN_USE += assimp
+endif
+
+ifneq ($(filter y,$(DEP_ZLIB) $(DEP_AUDIO_MINIAUDIO) $(DEP_ASSIMP)),)
 	EXE_LIBS += $(DATA_PROCESSING_LIB)
 
 	LICENSE_IN_USE += miniz modp_b64
