@@ -23,6 +23,9 @@
 #    include "win-wgl-surface.h"
 #endif
 
+// Is there a SUB _GL? See libqb.cpp
+extern const bool program_uses_opengl;
+
 class WindowSurfaceGL final : public WindowSurface {
   public:
     void SetWindowHints() override {
@@ -80,10 +83,12 @@ class WindowSurfaceGL final : public WindowSurface {
         // the drawable actually used for rendering when libqb owns one.
         if (winSurface.Active()) {
             winSurface.Swap();
+            FinishFrame();
             return true;
         }
 #endif
         glfwSwapBuffers(window);
+        FinishFrame();
         return true;
     }
 
@@ -124,6 +129,17 @@ class WindowSurfaceGL final : public WindowSurface {
 #endif
 
   private:
+    // Drivers may return from swapping at once, and wait for the screen in one of the next OpenGL calls. With a
+    // SUB _GL that would be inside of it, where the BASIC program is paused: it would get to run a few statements
+    // a frame only. So the waiting is done here, while the program runs. macOS doesn't need this, and heavy scenes
+    // would get slower there.
+    static void FinishFrame() {
+#if !defined(QB64_MACOSX)
+        if (program_uses_opengl)
+            glFinish();
+#endif
+    }
+
     GLFWwindow *window = nullptr;
 #if defined(QB64_WINDOWS)
     WinWglSurface winSurface; // libqb owns the drawable, GLFW owns the context
