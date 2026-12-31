@@ -366,14 +366,10 @@ class RendererMTL final : public Renderer {
         renderer.ResetState();
         if (gl_image)
             gl->Load();
-        // The program may have its own viewport, which stays until something else is drawn or the size of the window changes
+        // The viewport of the program only stays until something else is drawn, as with OpenGL
         if (view_changed)
-            gl->SetViewport(view_w, view_h);
-        else if (window_w != user_w || window_h != user_h)
             gl->SetViewport(window_w, window_h);
         view_changed = false;
-        user_w = window_w;
-        user_h = window_h;
         renderer.BeginUserCode();
     }
 
@@ -540,8 +536,6 @@ class RendererMTL final : public Renderer {
     int32_t view_w = 0;
     int32_t view_h = 0;
     bool view_changed = false;
-    int32_t user_w = 0; // the size of the window for the last SUB _GL
-    int32_t user_h = 0;
     id<MTLTexture> gl_image = nil; // the picture of SUB _GL
     Constants constants = {{}, -1.0f, {}};
 };

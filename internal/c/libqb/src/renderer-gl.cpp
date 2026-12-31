@@ -7,6 +7,7 @@
 #include "libqb-common.h"
 
 #include "extended_math.h"
+#include "glut-emu.h"
 #include "graphics.h"
 #include "gui.h"
 #include "logging.h"
@@ -27,6 +28,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 static int32_t force_NPO2_fix = 0; // This should only be set to 1 for debugging QB64
 
@@ -286,10 +288,12 @@ class RendererGL final : public Renderer {
             glTranslatef(0, -h, 0); // move to new vertical position
         }
         glViewport(0, 0, viewport_w, viewport_h);
+        has_texture_view = !is_window;
     }
 
     void SetView3D(int32_t w, int32_t h, int32_t viewport_w, int32_t viewport_h, float fov, bool is_window) override {
         glViewport(0, 0, viewport_w, viewport_h);
+        has_texture_view = !is_window;
         glMatrixMode(GL_PROJECTION);
         glLoadIdentity();
         if (!is_window)
@@ -333,11 +337,19 @@ class RendererGL final : public Renderer {
         glLoadIdentity();
     }
 
-#ifdef QB64_MACOSX
     void BeginUserCode() override {
+        // The viewport must fit the window. But the program may have set its own one, which stays until
+        // something else is drawn or the size changes.
+        const auto size = GLUTEmu_WindowGetFramebufferSize();
+        if (size.first > 0 && size.second > 0 && (has_texture_view || size != user_window_size)) {
+            glViewport(0, 0, size.first, size.second);
+            has_texture_view = false;
+            user_window_size = size;
+        }
+#ifdef QB64_MACOSX
         core_active = (GLVersion > 21) && core.Begin();
-    }
 #endif
+    }
 
     // Our own layers are drawn with the fixed-function pipeline and client side
     // arrays. Anything SUB _GL left active which overrides these must be turned off,
@@ -410,6 +422,8 @@ class RendererGL final : public Renderer {
 
     bool framebufferobjects_supported = false;
     bool depth_locked = false;
+    bool has_texture_view = false;             // is the viewport the one of a texture?
+    std::pair<int, int> user_window_size = {}; // for the last SUB _GL
 #ifdef QB64_MACOSX
     MacCoreGL core;
     bool core_active = false;
