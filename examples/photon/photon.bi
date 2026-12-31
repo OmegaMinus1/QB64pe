@@ -64,6 +64,8 @@ TYPE phSettings
     samples AS LONG 'rays for each pixel and frame
     bounces AS LONG 'how often light bounces with path tracing
     denoise AS LONG 'on or off
+    compute AS LONG 'move characters on the graphics card, if it has compute shaders
+    dualQuat AS LONG 'bend them with dual quaternions: elbows and wrists keep their thickness
     'these are for reading only
     gathered AS LONG 'samples in the picture since something changed
     sunHeight AS SINGLE 'degrees above the horizon
@@ -76,9 +78,16 @@ DIM SHARED phError$ 'not empty if something went wrong
 ph.mode = PH_RT: ph.z = 1.7: ph.fov = 55: ph.hour = 10: ph.latitude = 40: ph.season = 1
 ph.weatherTime = 20: ph.snowTime = 60: ph.lightning = -1
 ph.clouds = -1: ph.cloudCover = .45: ph.cloudKind = .6: ph.wind = 8: ph.windYaw = 70: ph.haze = 1: ph.air = 1
-ph.exposure = 1: ph.scale = 1: ph.samples = 1: ph.bounces = 6: ph.denoise = -1
+ph.exposure = 1: ph.scale = 1: ph.samples = 1: ph.bounces = 6: ph.denoise = -1: ph.compute = -1
 
 '--- From here on it's the library's own ---
+TYPE phActorType 'a character, see models.bm
+    model AS LONG
+    x AS SINGLE: y AS SINGLE: z AS SINGLE: turned AS SINGLE: size AS SINGLE
+    clip AS LONG: seconds AS SINGLE: clip2 AS LONG: seconds2 AS SINGLE: mix AS SINGLE
+    firstThing AS LONG: things AS LONG 'its triangles in phThing
+    firstCorner AS LONG: firstInfluence AS LONG: firstBone AS LONG
+END TYPE
 TYPE phThingType 'a triangle or a ball
     ax AS SINGLE: ay AS SINGLE: az AS SINGLE: mat AS SINGLE
     bx AS SINGLE: by AS SINGLE: bz AS SINGLE: kind AS SINGLE
@@ -97,9 +106,11 @@ TYPE phMaterialType
     r2 AS SINGLE: g2 AS SINGLE: b2 AS SINGLE: checker AS SINGLE
     glass AS SINGLE: leafy AS SINGLE: pad1 AS SINGLE: pad2 AS SINGLE
 END TYPE
+REDIM SHARED phActor(15) AS phActorType, phWhich(0) AS LONG, phRefit(0) AS LONG, phLevel(0) AS LONG
 REDIM SHARED phThing(255) AS phThingType, phSorted(0) AS phThingType, phNode(0) AS phNodeType
 DIM SHARED phMat(255) AS phMaterialType, phLamp(63) AS SINGLE, phLampLight(63) AS SINGLE
-DIM SHARED AS LONG phThings, phNodes, phMats, phLamps, phGroundMat, phUpload, phSceneSerial, phGrab, phGrabW, phGrabH
+DIM SHARED AS LONG phActing 'how many characters the drawn scene has
+DIM SHARED AS LONG phActors, phCorners, phInfluences, phBones, phMovers, phLevels, phThings, phNodes, phMats, phLamps, phGroundMat, phUpload, phSceneSerial, phGrab, phGrabW, phGrabH
 DIM SHARED AS SINGLE phLow, phHigh
 REDIM SHARED phGrabbed(0) AS _UNSIGNED LONG
 DIM SHARED AS _UNSIGNED LONG phProgram

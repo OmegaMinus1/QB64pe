@@ -42,6 +42,7 @@ END SUB
 SUB phClear
     DO WHILE phUpload: _DELAY .001: LOOP 'the graphics card still reads the last one
     phThings = 0: phMats = 0: phLamps = 0: phGroundMat = -1
+    phActing = 0: phActors = 0: phCorners = 0: phInfluences = 0: phBones = 0
 END SUB
 
 'Endless flat ground at height 0.
@@ -122,7 +123,7 @@ SUB phBuild
     CONST BINS = 12
     DIM AS SINGLE bl(BINS, 2), bh(BINS, 2), sl(2), sh(2), rightArea(BINS)
     DIM AS LONG bc(BINS), rightCount(BINS)
-    DIM stack(127) AS LONG
+    DIM stack(191) AS LONG, group AS LONG, groups AS LONG
     DO WHILE phUpload: _DELAY .001: LOOP
     'this runs to its end without stopping for SUB _GL, which is many times faster
     $CHECKING:OFF
@@ -133,28 +134,51 @@ SUB phBuild
     phLow = 0: phHigh = 4
     FOR i = 0 TO phThings - 1
         order(i) = i
-        IF phThing(i).kind = 0 OR phThing(i).kind = 2 THEN
+        phThing(i).kind = CLNG(phThing(i).kind) AND 5 'without glass, which is added again below
+        IF (CLNG(phThing(i).kind) AND 1) = 0 THEN
             low(i, 0) = phThing(i).ax + _MIN(0, _MIN(phThing(i).bx, phThing(i).cx)): high(i, 0) = phThing(i).ax + _MAX(0, _MAX(phThing(i).bx, phThing(i).cx))
             low(i, 1) = phThing(i).ay + _MIN(0, _MIN(phThing(i).by, phThing(i).cy)): high(i, 1) = phThing(i).ay + _MAX(0, _MAX(phThing(i).by, phThing(i).cy))
             low(i, 2) = phThing(i).az + _MIN(0, _MIN(phThing(i).bz, phThing(i).cz)): high(i, 2) = phThing(i).az + _MAX(0, _MAX(phThing(i).bz, phThing(i).cz))
-            phThing(i).kind = 0
         ELSE
             low(i, 0) = phThing(i).ax - phThing(i).bx: high(i, 0) = phThing(i).ax + phThing(i).bx
             low(i, 1) = phThing(i).ay - phThing(i).bx: high(i, 1) = phThing(i).ay + phThing(i).bx
             low(i, 2) = phThing(i).az - phThing(i).bx: high(i, 2) = phThing(i).az + phThing(i).bx
-            phThing(i).kind = 1
         END IF
         IF phMat(phThing(i).mat).glass > 0 THEN phThing(i).kind = phThing(i).kind + 2
         FOR k = 0 TO 2: mid(i, k) = (low(i, k) + high(i, k)) / 2: NEXT
         phLow = _MIN(phLow, low(i, 2)): phHigh = _MAX(phHigh, high(i, 2))
     NEXT
 
-    REDIM phNode(phThings * 2 + 1) AS phNodeType
-    phNodes = 0
-    IF phThings THEN
-        phNodes = 1: phNode(0).first = 0: phNode(0).count = phThings
-        stack(0) = 0: sp = 1
-    END IF
+    'Characters have branches of their own, as their boxes change in each frame. First comes what stands still.
+    l = 0
+    FOR i = 0 TO phThings - 1
+        IF phThing(i).kind < 4 THEN order(l) = i: l = l + 1
+    NEXT
+    first = l
+    FOR k = 0 TO phActors - 1
+        phActor(k).firstThing = l
+        FOR i = 0 TO phThings - 1
+            IF phThing(i).kind >= 4 AND phThing(i).ny0 = k THEN order(l) = i: l = l + 1
+        NEXT
+        phActor(k).things = l - phActor(k).firstThing
+    NEXT
+    REDIM phNode(phThings * 2 + phActors * 2 + 3) AS phNodeType
+    REDIM moves(phThings * 2 + phActors * 2 + 3) AS LONG, deep(phThings * 2 + phActors * 2 + 3) AS LONG
+    phNodes = 0: groups = phActors
+    IF phThings THEN phNodes = 1
+    n = 0: group = 0: IF first = 0 THEN group = 1
+    DO WHILE phThings > 0 AND group <= groups
+        IF group THEN l = phActor(group - 1).firstThing: count = phActor(group - 1).things ELSE l = 0: count = first
+        k = n
+        IF group < groups THEN 'a branch: this one, and all others
+            moves(n) = -1: phNode(n).first = phNodes: phNode(n).count = 0
+            k = phNodes: n = k + 1: phNodes = phNodes + 2
+            deep(k) = group + 1: deep(n) = group + 1
+        END IF
+        phNode(k).first = l: phNode(k).count = count: moves(k) = (group > 0)
+        stack(sp) = k: sp = sp + 1
+        group = group + 1
+    LOOP
     DO WHILE sp
         sp = sp - 1: n = stack(sp)
         first = phNode(n).first: count = phNode(n).count
@@ -217,6 +241,7 @@ SUB phBuild
         IF l = first OR l = first + count THEN l = first + count \ 2 'all in the same place
         phNode(n).first = phNodes: phNode(n).count = 0
         phNode(phNodes).first = first: phNode(phNodes).count = l - first
+        moves(phNodes) = moves(n): moves(phNodes + 1) = moves(n): deep(phNodes) = deep(n) + 1: deep(phNodes + 1) = deep(n) + 1
         phNode(phNodes + 1).first = l: phNode(phNodes + 1).count = first + count - l
         side = 0: IF phNode(phNodes).count < phNode(phNodes + 1).count THEN side = 1 'the bigger one waits: a short list
         stack(sp) = phNodes + side: stack(sp + 1) = phNodes + 1 - side: sp = sp + 2
@@ -224,7 +249,36 @@ SUB phBuild
     LOOP
 
     REDIM phSorted(phThings) AS phThingType
-    FOR i = 0 TO phThings - 1: phSorted(i) = phThing(order(i)): NEXT
+    phMovers = 0
+    FOR i = 0 TO phActors - 1: phMovers = phMovers + phActor(i).things: NEXT
+    REDIM phWhich(phMovers * 4) AS LONG
+    k = 0
+    FOR i = 0 TO phThings - 1
+        phSorted(i) = phThing(order(i))
+        IF phSorted(i).kind >= 4 THEN 'which corners it has, for fill.glsl
+            phWhich(k) = phSorted(i).nx0: phWhich(k + 1) = phSorted(i).nx1: phWhich(k + 2) = phSorted(i).nx2: phWhich(k + 3) = i
+            k = k + 4
+        END IF
+    NEXT
+    'the boxes to fit again in each frame, the innermost first
+    best = 0
+    FOR i = 0 TO phNodes - 1
+        IF moves(i) AND deep(i) > best THEN best = deep(i)
+    NEXT
+    REDIM phRefit(phNodes) AS LONG, phLevel(best + 1) AS LONG
+    phLevels = 0: l = 0
+    IF phActors THEN
+        REDIM each(best + 1) AS LONG
+        FOR i = 0 TO phNodes - 1
+            IF moves(i) THEN each(best - deep(i)) = each(best - deep(i)) + 1
+        NEXT
+        FOR i = 0 TO best: phLevel(i) = l: l = l + each(i): each(i) = phLevel(i): NEXT
+        phLevel(best + 1) = l: phLevels = best + 1
+        FOR i = 0 TO phNodes - 1
+            IF moves(i) THEN phRefit(each(best - deep(i))) = i: each(best - deep(i)) = each(best - deep(i)) + 1
+        NEXT
+    END IF
+    phActing = phActors
     phSceneSerial = phSceneSerial + 1
     phUpload = -1
     $CHECKING:ON
@@ -433,9 +487,9 @@ END SUB
 
 'Draws everything. Call it from SUB _GL.
 SUB phDraw STATIC
-    DIM AS LONG started, frame, w, h, tw, th, oldTw, oldTh, i, now, before, still, changed, steps, src, dst, cloudNow, cloudOld, marchW, marchH, serial, haveCloud, oldMode
+    DIM AS LONG started, frame, w, h, tw, th, oldTw, oldTh, i, now, before, still, changed, steps, src, dst, cloudNow, cloudOld, marchW, marchH, moving, serial, haveCloud, oldMode
     DIM AS _UNSIGNED LONG fbo, vao, pTrans, pMulti, pView, pProbe, pShape, pDetail, pWeather, pShadow, pSky, pMarch, pTemporal, pTrace, pDemod, pAtrous, pFinal
-    DIM AS _UNSIGNED LONG tTrans, tMulti, tView, tProbe, tShape, tDetail, tWeather, tShadow, tSky, tMarch, tCloud(1), tAccum(1), tGuide(1), tAlbedo(1), tBlur(1), buf(2), tbo(2), three(2)
+    DIM AS _UNSIGNED LONG tTrans, tMulti, tView, tProbe, tShape, tDetail, tWeather, tShadow, tSky, tMarch, tCloud(1), tAccum(1), tGuide(1), tAlbedo(1), tBlur(1), buf(3), tbo(3), three(2)
     DIM v(3) AS LONG
     DIM nothing AS _OFFSET
     DIM AS DOUBLE last, clock, seconds, drift(5)
@@ -483,9 +537,9 @@ SUB phDraw STATIC
         tWeather = phMakeTexture~&(512, 512, _GL_RGBA8, -1, 1)
         tShadow = phMakeTexture~&(256, 256, _GL_RGBA16F, -1, 0)
         tSky = phMakeTexture~&(128, 64, _GL_RGBA16F, -1, 2)
-        _glGenBuffers 3, _OFFSET(buf())
-        _glGenTextures 3, _OFFSET(tbo())
-        FOR i = 0 TO 2 'an empty scene, until there is one
+        _glGenBuffers 4, _OFFSET(buf())
+        _glGenTextures 4, _OFFSET(tbo())
+        FOR i = 0 TO 3 'an empty scene, until there is one
             _glBindBuffer _GL_TEXTURE_BUFFER, buf(i)
             _glBufferData _GL_TEXTURE_BUFFER, 96, nothing, _GL_STATIC_DRAW
             _glBindTexture _GL_TEXTURE_BUFFER, tbo(i)
@@ -580,25 +634,33 @@ SUB phDraw STATIC
 
     '--- the scene ---
     IF phUpload THEN
-        FOR i = 0 TO 2
+        FOR i = 0 TO 3
             _glBindBuffer _GL_TEXTURE_BUFFER, buf(i)
             SELECT CASE i
                 CASE 0: _glBufferData _GL_TEXTURE_BUFFER, _MAX(phNodes, 1) * 32, _OFFSET(phNode()), _GL_STATIC_DRAW
-                CASE 1: _glBufferData _GL_TEXTURE_BUFFER, _MAX(phThings, 1) * 96, _OFFSET(phSorted()), _GL_STATIC_DRAW
+                CASE 1: _glBufferData _GL_TEXTURE_BUFFER, _MAX(ph.things, 1) * 96, _OFFSET(phSorted()), _GL_STATIC_DRAW
                 CASE 2: _glBufferData _GL_TEXTURE_BUFFER, _MAX(phMats, 1) * 64, _OFFSET(phMat()), _GL_STATIC_DRAW
+                CASE 3 'where triangles which move were before
+                    a = 1: IF phActing THEN a = ph.things
+                    _glBufferData _GL_TEXTURE_BUFFER, a * 48, nothing, _GL_DYNAMIC_DRAW
             END SELECT
             _glBindTexture _GL_TEXTURE_BUFFER, tbo(i)
             _glTexBuffer _GL_TEXTURE_BUFFER, _GL_RGBA32F, buf(i)
         NEXT
         phUpload = 0
     END IF
+    moving = 0
+    $IF PH_MODELS = DEFINED THEN
+        phMoveActors buf(0), buf(1), buf(3), moving
+        IF LEN(phError$) THEN EXIT SUB
+    $END IF
 
     'what has changed since the last frame
     camera$ = _MK$(SINGLE, ph.x) + _MK$(SINGLE, ph.y) + _MK$(SINGLE, ph.z) + _MK$(SINGLE, ph.yaw) + _MK$(SINGLE, ph.pitch) + _MK$(SINGLE, ph.fov) + MKL$(w) + MKL$(h)
     key$ = _MK$(SINGLE, ph.hour) + _MK$(SINGLE, ph.season) + _MK$(SINGLE, current) + _MK$(SINGLE, INT(ph.snowLying * 200)) + _MK$(SINGLE, INT(wet * 100)) + _MK$(SINGLE, ph.flash) + _MK$(SINGLE, ph.latitude) + _MK$(SINGLE, ph.haze) + _MK$(SINGLE, ph.cloudCover) + MKL$(ph.clouds) + MKL$(ph.bounces)
     still = (camera$ = oldCamera$): changed = (key$ <> oldKey$) OR serial <> phSceneSerial
     IF ph.mode <> oldMode THEN changed = -1: cap = 0: ph.gathered = 0
-    IF still = 0 OR changed THEN ph.gathered = 0
+    IF still = 0 OR changed OR moving THEN ph.gathered = 0
     IF ph.mode = PH_PT THEN
         cap = 1E6
         IF changed THEN cap = 24
@@ -609,6 +671,7 @@ SUB phDraw STATIC
         IF changed THEN cap = 12
         IF serial <> phSceneSerial THEN cap = 4
     END IF
+    IF moving THEN cap = _MIN(cap, 16)
     'after a leap in time the old light is worth nothing
     jump = ABS(ph.hour - wasHour): IF jump > 12 THEN jump = 24 - jump
     jump = _MAX(_MAX(jump, ABS(ph.season - wasSeason)), _MAX(ABS(current - wasWeather), ABS(ph.snowLying - wasSnow)))
@@ -673,11 +736,12 @@ SUB phDraw STATIC
     phTex 0, "transmittanceTex", tTrans: phTex 1, "multiScatterTex", tMulti: phTex 2, "skyViewTex", tView
     phTex 7, "cloudShadowTex", tShadow: phTex 8, "cloudSkyTex", tSky
     phTex 9, "oldAccumTex", tAccum(before): phTex 10, "oldGuideTex", tGuide(before): phTex 11, "oldAlbedoTex", tAlbedo(before)
-    FOR i = 0 TO 2
+    FOR i = 0 TO 3
         _glActiveTexture _GL_TEXTURE12 + i
         _glBindTexture _GL_TEXTURE_BUFFER, tbo(i)
     NEXT
-    ph1i "nodeTex", 12: ph1i "thingTex", 13: ph1i "matTex", 14
+    ph1i "nodeTex", 12: ph1i "thingTex", 13: ph1i "matTex", 14: ph1i "beforeTex", 15
+    ph1i "sceneMoves", -moving
     ph2f "passSize", tw, th
     ph1i "cloudsOn", -ph.clouds
     ph4f "nightColor", 0, 0, 0, 0
@@ -782,7 +846,7 @@ SUB phDraw STATIC
     END IF
 
     'leave everything as it was
-    FOR i = 14 TO 0 STEP -1
+    FOR i = 15 TO 0 STEP -1
         _glActiveTexture _GL_TEXTURE0 + i
         IF i > 11 THEN _glBindTexture _GL_TEXTURE_BUFFER, 0 ELSE _glBindTexture _GL_TEXTURE_2D, 0
     NEXT

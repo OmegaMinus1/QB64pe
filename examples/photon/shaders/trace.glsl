@@ -13,7 +13,9 @@ layout(location = 1) out vec4 outGuide;    // the first hit's normal, w its dist
 layout(location = 2) out vec4 outAlbedo;   // its colour
 
 uniform samplerBuffer nodeTex;    // 2 each: low corner, first child or thing; high corner, how many things (0: a branch)
-uniform samplerBuffer thingTex;   // 6 each: corner a, material; b - a, kind; c - a, smooth; the three normals
+uniform samplerBuffer thingTex;   // 6 each: corner a, material; b - a, kind; c - a, smooth; the three normals, colour
+                                  // kind: 1 a ball, 2 glass, 4 moves
+uniform samplerBuffer beforeTex;  // 3 each: the triangles which move, in the last frame
 uniform samplerBuffer matTex;     // 4 each: colour, roughness; glow, metal; second colour, checker size; glass, leafy
 uniform sampler2D oldAccumTex;
 uniform sampler2D oldGuideTex;
@@ -27,6 +29,7 @@ uniform int maxBounces;
 uniform float clampAt;         // the brightest a bounce may add
 uniform float historyCap;      // how many samples the average keeps
 uniform int cameraStill;
+uniform int sceneMoves;        // something else than the camera does
 uniform int lampCount;
 uniform vec4 lamps[16];        // glowing balls: centre, radius
 uniform vec4 lampColors[16];
@@ -69,7 +72,7 @@ bool meets(int i, vec3 o, vec3 d, float tMin, inout float t, inout vec2 uv, bool
 {
    vec4 a = texelFetch(thingTex, i * 6), b = texelFetch(thingTex, i * 6 + 1);
    int kind = int(b.w);
-   if (shadow && kind >= 2 && !glassBlocks)
+   if (shadow && (kind & 2) != 0 && !glassBlocks)
       return false;                 // glass lets light by
    if ((kind & 1) == 1)
    {
@@ -109,8 +112,8 @@ int walk(vec3 o, vec3 d, float tMin, inout float t, out vec2 uv, bool shadow)
    if (nodeCount == 0)
       return found;
    vec3 inv = 1.0 / mix(d, vec3(1e-9), lessThan(abs(d), vec3(1e-9)));
-   int later[32];
-   float laterT[32];
+   int later[40];
+   float laterT[40];
    int sp = 0, node = 0;
    if (boxEntry(0, o, inv, t) >= FAR)
       return found;
@@ -131,7 +134,7 @@ int walk(vec3 o, vec3 d, float tMin, inout float t, out vec2 uv, bool shadow)
       {
          float a = boxEntry(first, o, inv, t), b = boxEntry(first + 1, o, inv, t);
          int near = a <= b ? first : first + 1;
-         if (max(a, b) < FAR && sp < 32)
+         if (max(a, b) < FAR && sp < 40)
          {
             later[sp] = first + first + 1 - near;
             laterT[sp++] = max(a, b);
@@ -173,8 +176,17 @@ struct Surface
    int lamp;            // which lamp, or -1
 };
 
+// A corner's own colour, 1 + three bytes in one number
+vec3 unpackColor(float w)
+{
+   uint c = uint(max(w - 1.0, 0.0));
+   return vec3(c & 255u, (c >> 8) & 255u, (c >> 16) & 255u) / 255.0;
+}
 vec3 toLinear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
 vec3 toScreen(vec3 c) { return pow(max(c, 0.0), vec3(1.0 / 2.2)); }
+
+// How far what the camera sees has moved since the last frame
+vec3 hasMoved;
 
 bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
 {
@@ -182,7 +194,10 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
    t = FAR;
    int i = walk(o, d, 0.0, t, uv, false);
    int m;
+   vec3 painted = vec3(-1.0);
    s.lamp = -1;
+   if (first)
+      hasMoved = vec3(0.0);
    if (groundMat >= 0 && d.z < 0.0 && o.z > 0.0 && -o.z / d.z < t)
    {
       t = -o.z / d.z;
@@ -211,8 +226,17 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
          s.P = a.xyz + b.xyz * uv.x + c.xyz * uv.y;
          s.N = s.Ng;
          if (c.w > 0.0)
-            s.N = normalize(texelFetch(thingTex, i * 6 + 3).xyz * (1.0 - uv.x - uv.y) + texelFetch(thingTex, i * 6 + 4).xyz * uv.x +
-                            texelFetch(thingTex, i * 6 + 5).xyz * uv.y);
+         {
+            vec4 n0 = texelFetch(thingTex, i * 6 + 3), n1 = texelFetch(thingTex, i * 6 + 4), n2 = texelFetch(thingTex, i * 6 + 5);
+            s.N = normalize(n0.xyz * (1.0 - uv.x - uv.y) + n1.xyz * uv.x + n2.xyz * uv.y);
+            if (n0.w > 0.0)
+               painted = unpackColor(n0.w) * (1.0 - uv.x - uv.y) + unpackColor(n1.w) * uv.x + unpackColor(n2.w) * uv.y;
+         }
+         if (first && sceneMoves != 0 && int(b.w) >= 4)
+         {
+            vec3 a0 = texelFetch(beforeTex, i * 3).xyz;
+            hasMoved = s.P - (a0 + texelFetch(beforeTex, i * 3 + 1).xyz * uv.x + texelFetch(beforeTex, i * 3 + 2).xyz * uv.y);
+         }
       }
       s.inside = dot(s.Ng, d) > 0.0;
       if (s.inside) s.Ng = -s.Ng;
@@ -221,7 +245,7 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
 
    vec4 m0 = texelFetch(matTex, m * 4), m1 = texelFetch(matTex, m * 4 + 1);
    vec4 m2 = texelFetch(matTex, m * 4 + 2), m3 = texelFetch(matTex, m * 4 + 3);
-   vec3 c = m0.rgb;
+   vec3 c = painted.x >= 0.0 ? painted : m0.rgb;
    s.rough = m0.w;
    s.glow = m1.rgb;
    s.metal = m1.w;
@@ -500,6 +524,7 @@ void main()
    cloudLight();
    ivec2 at = ivec2(gl_FragCoord.xy);
    rPixel = phMix2(uint(at.x), uint(at.y));
+   hasMoved = vec3(0.0);
    vec3 light = vec3(0.0);
    vec4 albedo = vec4(0.0);
    vec4 guide = vec4(0.0);
@@ -508,10 +533,13 @@ void main()
       rSample = uint(frameIndex * samplesPerFrame + i);
       vec4 g;
       vec4 a;
+      vec3 kept = hasMoved;
       light += path(camEye.xyz, phRay((vec2(at) + vec2(rnd(0), rnd(1))) / passSize), g, a);
       albedo += a;
       if (i == 0)
          guide = g;
+      else
+         hasMoved = kept;
    }
    light /= float(samplesPerFrame);
    albedo /= float(samplesPerFrame);
@@ -521,7 +549,7 @@ void main()
    vec4 oldAlbedo = vec4(0.0);
    if (historyCap > 0.0)
    {
-      if (cameraStill != 0)
+      if (cameraStill != 0 && sceneMoves == 0)
       {
          old = texelFetch(oldAccumTex, at, 0);
          oldAlbedo = texelFetch(oldAlbedoTex, at, 0);
@@ -531,7 +559,7 @@ void main()
       else if (guide.w > 0.0)
       {
          // Where the camera saw this place in the last frame, if it did
-         vec3 P = camEye.xyz + phRay((vec2(at) + 0.5) / passSize) * guide.w;
+         vec3 P = camEye.xyz + phRay((vec2(at) + 0.5) / passSize) * guide.w - hasMoved;
          vec2 uv;
          if (phPrevUV(P, uv))
          {

@@ -1,8 +1,8 @@
 # Photon: sky, weather, ray tracing and path tracing
 
-A library for `SUB _GL`. You describe a scene in BASIC with balls, boxes, triangles and lamps, and it draws it with a sky, clouds, weather, soft shadows, reflections and glass. It needs OpenGL 3.3, so it also runs on macOS. No special ray tracing hardware is needed.
+A library for `SUB _GL`. You describe a scene in BASIC with balls, boxes, triangles, lamps, 3D models and moving characters, and it draws it with a sky, clouds, weather, soft shadows, reflections and glass. It needs OpenGL 3.3, so it also runs on macOS. No special ray tracing hardware is needed.
 
-The sky, the clouds and the weather come from Matthew A Motsinger's TorquePhoton engine. [SOURCES.md](SOURCES.md) lists what came from where.
+The sky, the clouds, the weather and the way characters bend come from Matthew A Motsinger's TorquePhoton engine. [SOURCES.md](SOURCES.md) lists what came from where.
 
 ## Examples
 
@@ -11,6 +11,9 @@ The sky, the clouds and the weather come from Matthew A Motsinger's TorquePhoton
 | [1_sky.bas](1_sky.bas) | The sky through a whole day, with sun, moon and stars | Space: stop time, `C`: clouds, `+` `-`: more or fewer clouds, `N`: season |
 | [2_weather.bas](2_weather.bas) | A village in rain, snow and lightning | `1` to `4`: clear, overcast, rain, snow, `N`: season, `T`: an hour on, Space: ray or path tracing |
 | [3_rays.bas](3_rays.bas) | Glass, metal and lamps | Space: ray or path tracing, `T`: time, `F`: denoiser, `1` `2`: full or half size, `P`: save a picture |
+| [4_character.bas](4_character.bas) | Characters which walk, run, wave and dance, moved by compute shaders | `1` to `5`: clip, Space: stop, `M`: ray or path tracing, `C`: graphics card or processor, `B`: matrices or dual quaternions, `T`: time, `P`: save a picture |
+
+Start the last one with the name of a model to see that instead, for example `4_character soldier.glb`.
 
 In all of them, the arrow keys look around, `W` `A` `S` `D` move, `Q` and `E` go down and up, Shift is faster and ESC quits.
 
@@ -61,6 +64,37 @@ Lengths are metres. x is east, y is north and z is up. Colors and roughness go f
 | `phBuild` | Shows the scene. Nothing changes before this |
 | `phClear` | Removes everything, to make a new scene |
 
+## Models and characters
+
+Include `models.bi` in place of `photon.bi`, and `models.bm` in place of `photon.bm`. This adds [Assimp](https://github.com/assimp/assimp) to your program, which makes it about 3 MB bigger. It reads .glb, .gltf, .fbx, .obj, .dae, .ply, .stl and .3ds.
+
+| Command | What it does |
+|---|---|
+| `model = phModel&(file$)` | Reads a model. Is 0 if it can't, and `phError$` says why |
+| `phSizeFor(model, tall)` | The size which makes it that many metres tall |
+| `phMesh model, x, y, z, turned, size` | Puts it into the scene, where it stands still |
+| `who = phCharacter&(model, x, y, z, turned, size)` | Puts it into the scene as a character which can move, up to 16 |
+| `phPlace who, x, y, z, turned` | Moves a character. `turned` 0 looks south, 90 west |
+| `phPlay who, clip, seconds` | Shows it at a moment of a clip, which starts over at its end. -1 is how it was made |
+| `phMixIn who, clip, seconds, share` | After `phPlay`: mixes a second clip in, to go softly from one to the next |
+| `phClips&(model)`, `phClipName$(model, clip)`, `phClipLength(model, clip)` | What clips there are. The first is 0 |
+
+```vb
+hero = phModel&("walker.glb")
+who = phCharacter&(hero, 0, 5, 0, 0, phSizeFor(hero, 1.8))
+phBuild
+DO
+    phPlay who, 1, TIMER(.001)
+    _DISPLAY
+LOOP WHILE phRunning
+```
+
+`phPlace`, `phPlay` and `phMixIn` need no new `phBuild`. For each picture, three compute shaders move the corners with the bones ([skin.glsl](shaders/skin.glsl)), put them into the triangles ([fill.glsl](shaders/fill.glsl)) and fit the search tree around them ([refit.glsl](shaders/refit.glsl)), so shadows, reflections and glass all see the character move. Without OpenGL 4.3, as on macOS, the processor does the same work. `ph.compute` chooses between the two, and `ph.dualQuat` between matrices and dual quaternions.
+
+`walker.glb` was made by [make_walker.py](make_walker.py), so you may use it freely.
+
+You can also use Assimp without Photon: write `$ASSIMP` into your program, and the C++ headers you use with `DECLARE LIBRARY` can include `<assimp/Importer.hpp>`. [models.h](models.h) shows how.
+
 ## Settings
 
 Change these at any time. [photon.bi](photon.bi) has all of them, with what they start with.
@@ -89,6 +123,8 @@ Change these at any time. [photon.bi](photon.bi) has all of them, with what they
 
 - The sun shines straight through glass, without its color or bright spots. The light of lamps is bent by glass, but only with path tracing.
 - Things which glow through `phGlow` light others only with bounces, which is noisy when they are small. Use `phLampBall` for lamps.
-- Moving things means `phClear` and a new scene. `phBuild` takes about 0.02 seconds for 1,000 things and 2 seconds for 100,000.
+- Only characters move. Moving anything else means `phClear` and a new scene. `phBuild` takes about 0.02 seconds for 1,000 things and 2 seconds for 100,000.
 - Rain and snow are drawn in front of the scene, so mirrors don't show them, and they also fall below roofs.
-- There are no textures on materials, only the checkerboard.
+- There are no textures on materials, only the checkerboard. A model takes its colors from its picture at each corner, so fine patterns get lost.
+- Faces which change shape (morph targets) are not read, and a model's see-through parts are solid.
+- While characters move, path tracing can't gather light for long, so it's rougher than for a still scene.

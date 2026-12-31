@@ -1,0 +1,224 @@
+'Models and characters for Photon: include this at the very end of a program, in place of photon.bm.
+'Copyright (c) 2026 Matthew A Motsinger. MIT License, see SOURCES.md.
+$INCLUDEONCE
+
+'Reads a model: .glb, .gltf, .fbx, .obj, .dae, .ply, .stl or .3ds. Is 0 if it can't, and phError$ says why.
+FUNCTION phModel& (file AS STRING)
+    DIM m AS LONG
+    m = pmLoad&(file + CHR$(0))
+    IF m = 0 THEN phError$ = "Can't read " + file + ": " + pmError$
+    phModel& = m
+END FUNCTION
+
+'Its moves: how many there are, their names and seconds. The first is 0.
+FUNCTION phClips& (model AS LONG)
+    phClips& = pmCount&(model, 5)
+END FUNCTION
+FUNCTION phClipName$ (model AS LONG, clip AS LONG)
+    phClipName$ = pmClipName$(model, clip)
+END FUNCTION
+FUNCTION phClipLength (model AS LONG, clip AS LONG)
+    phClipLength = pmClipLength!(model, clip)
+END FUNCTION
+
+'The size which makes a model that many metres tall. Sizes in files can't always be trusted.
+FUNCTION phSizeFor (model AS LONG, tall AS SINGLE)
+    IF pmTall!(model) > 0 THEN phSizeFor = tall / pmTall!(model) ELSE phSizeFor = 1
+END FUNCTION
+
+'Puts a model into the scene, where it stands still.
+SUB phMesh (model AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, size AS SINGLE)
+    phAddModel model, -1, x, y, z, turned, size
+END SUB
+
+'Puts a character into the scene, which can walk around and move without a new phBuild.
+FUNCTION phCharacter& (model AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, size AS SINGLE)
+    DIM none AS phActorType, a AS LONG
+    phCharacter& = -1
+    IF pmCount&(model, 1) = 0 THEN EXIT FUNCTION
+    IF phActors > 15 THEN phError$ = "Too many characters": EXIT FUNCTION
+    a = phActors
+    phActor(a) = none
+    phActor(a).model = model: phActor(a).size = size
+    phActor(a).clip2 = -1
+    phActor(a).firstCorner = phCorners: phActor(a).firstInfluence = phInfluences: phActor(a).firstBone = phBones
+    phPlace a, x, y, z, turned
+    phAddModel model, a, x, y, z, turned, size
+    phCorners = phCorners + pmCount&(model, 0)
+    phInfluences = phInfluences + pmCount&(model, 3)
+    phBones = phBones + pmCount&(model, 2)
+    phActors = phActors + 1
+    phCharacter& = a
+END FUNCTION
+
+'Moves a character. turned is where it looks: 0 south, 90 west, clockwise from above, for models made as usual.
+SUB phPlace (actor AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE)
+    IF actor < 0 THEN EXIT SUB
+    phActor(actor).x = x: phActor(actor).y = y: phActor(actor).z = z: phActor(actor).turned = turned
+END SUB
+
+'Shows a character at a moment of a clip. Clips start over at their end; -1 is how the model was made.
+SUB phPlay (actor AS LONG, clip AS LONG, seconds AS SINGLE)
+    IF actor < 0 THEN EXIT SUB
+    phActor(actor).clip = clip: phActor(actor).seconds = seconds: phActor(actor).mix = 0
+END SUB
+
+'After phPlay: mixes a second clip in, 0 none of it to 1 only it. For going from one to the next softly.
+SUB phMixIn (actor AS LONG, clip AS LONG, seconds AS SINGLE, share AS SINGLE)
+    IF actor < 0 THEN EXIT SUB
+    phActor(actor).clip2 = clip: phActor(actor).seconds2 = seconds: phActor(actor).mix = _CLAMP(share, 0, 1)
+END SUB
+
+SUB phAddModel (model AS LONG, actor AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, size AS SINGLE)
+    DIM AS LONG i, first, n, m
+    n = pmCount&(model, 1)
+    IF n = 0 THEN EXIT SUB
+    first = phMats
+    FOR i = 0 TO pmCount&(model, 4) - 1
+        m = phMaterial&(pmMaterial!(model, i, 0), pmMaterial!(model, i, 1), pmMaterial!(model, i, 2), pmMaterial!(model, i, 3), pmMaterial!(model, i, 4))
+        phGlow m, pmMaterial!(model, i, 5), pmMaterial!(model, i, 6), pmMaterial!(model, i, 7)
+    NEXT
+    IF LEN(phError$) THEN EXIT SUB
+    IF phThings + n > UBOUND(phThing) THEN REDIM _PRESERVE phThing((phThings + n) * 2) AS phThingType
+    pmThings model, _OFFSET(phThing(phThings)), first, phCorners, actor, -1, 0, x, y, z, turned, size
+    phThings = phThings + n
+END SUB
+
+'=== Drawing ====================================================================
+
+'Moves all characters: their bones, then their corners, their triangles and the boxes around them. With compute shaders
+'the graphics card does all but the bones; without (as on macOS) the processor does.
+SUB phMoveActors (nodeBuffer AS _UNSIGNED LONG, thingBuffer AS _UNSIGNED LONG, beforeBuffer AS _UNSIGNED LONG, moving AS LONG) STATIC
+    DIM AS LONG serial, i, k, again, wasCompute, canCompute, started, passes, n, boneCount, thingCount
+    DIM AS _UNSIGNED LONG pSkin, pFillIn, pRefit, buf(5)
+    DIM AS STRING state, lastState
+    DIM nothing AS _OFFSET
+    IF phActing = 0 THEN serial = phSceneSerial: lastState = "": again = 0: EXIT SUB
+
+    IF started = 0 THEN
+        started = -1
+        canCompute = VAL(LEFT$(_glGetString(_GL_VERSION), 3)) >= 4.3
+        _glGenBuffers 6, _OFFSET(buf())
+        IF canCompute THEN
+            pSkin = phMakeCompute~&("phSskin"): pFillIn = phMakeCompute~&("phSfill"): pRefit = phMakeCompute~&("phSrefit")
+            IF LEN(phError$) THEN EXIT SUB
+        END IF
+    END IF
+    IF canCompute = 0 THEN ph.compute = 0
+
+    state = MKL$(ph.compute) + MKL$(ph.dualQuat)
+    FOR i = 0 TO phActing - 1
+        state = state + _MK$(SINGLE, phActor(i).x) + _MK$(SINGLE, phActor(i).y) + _MK$(SINGLE, phActor(i).z) + _MK$(SINGLE, phActor(i).turned) + _MK$(SINGLE, phActor(i).size)
+        state = state + MKL$(phActor(i).clip) + _MK$(SINGLE, phActor(i).seconds) + MKL$(phActor(i).clip2) + _MK$(SINGLE, phActor(i).seconds2) + _MK$(SINGLE, phActor(i).mix)
+    NEXT
+    passes = 1
+    IF serial <> phSceneSerial OR wasCompute <> ph.compute THEN
+        'a new scene: what stays the same goes to the graphics card once
+        boneCount = phBones: thingCount = ph.things
+        passes = 2 'so "where it was" is right from the start
+        REDIM phBoneRows(phBones * 12) AS SINGLE, phMoved(phCorners * 8) AS SINGLE, phBefore(thingCount * 12) AS SINGLE
+        IF ph.compute THEN
+            _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(0): _glBufferData _GL_SHADER_STORAGE_BUFFER, phCorners * 32, nothing, _GL_STATIC_DRAW
+            _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(1): _glBufferData _GL_SHADER_STORAGE_BUFFER, phInfluences * 8, nothing, _GL_STATIC_DRAW
+            FOR i = 0 TO phActing - 1
+                k = phActor(i).model
+                _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(0): _glBufferSubData _GL_SHADER_STORAGE_BUFFER, phActor(i).firstCorner * 32, pmCount&(k, 0) * 32, pmData%&(k, 0)
+                _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(1): _glBufferSubData _GL_SHADER_STORAGE_BUFFER, phActor(i).firstInfluence * 8, pmCount&(k, 3) * 8, pmData%&(k, 3)
+            NEXT
+            _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(3): _glBufferData _GL_SHADER_STORAGE_BUFFER, phCorners * 32, nothing, _GL_DYNAMIC_COPY
+            _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(4): _glBufferData _GL_SHADER_STORAGE_BUFFER, phMovers * 16, _OFFSET(phWhich()), _GL_STATIC_DRAW
+            _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(5): _glBufferData _GL_SHADER_STORAGE_BUFFER, _MAX(phLevel(phLevels), 1) * 4, _OFFSET(phRefit()), _GL_STATIC_DRAW
+        END IF
+        serial = phSceneSerial: wasCompute = ph.compute: lastState = ""
+    END IF
+
+    IF state = lastState THEN
+        IF again = 0 THEN EXIT SUB
+        again = 0 'one more time, so "where it was" is where it is
+    ELSE
+        again = -1
+    END IF
+    moving = -1
+    lastState = state
+
+    FOR i = 0 TO phActing - 1
+        pmPose phActor(i).model, phActor(i).clip, phActor(i).seconds, phActor(i).clip2, phActor(i).seconds2, phActor(i).mix, ph.dualQuat, phActor(i).x, phActor(i).y, phActor(i).z, phActor(i).turned, phActor(i).size, _OFFSET(phBoneRows(phActor(i).firstBone * 12))
+    NEXT
+
+    IF ph.compute = 0 THEN
+        FOR i = 0 TO phActing - 1
+            pmSkin phActor(i).model, _OFFSET(phBoneRows(phActor(i).firstBone * 12)), ph.dualQuat, _OFFSET(phMoved(phActor(i).firstCorner * 8))
+        NEXT
+        FOR i = 1 TO passes: pmFill _OFFSET(phWhich()), phMovers, _OFFSET(phMoved()), _OFFSET(phSorted()), _OFFSET(phBefore()): NEXT
+        pmRefit _OFFSET(phRefit()), phLevel(phLevels), _OFFSET(phSorted()), _OFFSET(phNode())
+        'the characters come last in the scene
+        n = thingCount - phMovers
+        _glBindBuffer _GL_TEXTURE_BUFFER, thingBuffer: _glBufferSubData _GL_TEXTURE_BUFFER, n * 96, phMovers * 96, _OFFSET(phSorted(n))
+        _glBindBuffer _GL_TEXTURE_BUFFER, beforeBuffer: _glBufferSubData _GL_TEXTURE_BUFFER, n * 48, phMovers * 48, _OFFSET(phBefore(n * 12))
+        _glBindBuffer _GL_TEXTURE_BUFFER, nodeBuffer: _glBufferSubData _GL_TEXTURE_BUFFER, 0, phNodes * 32, _OFFSET(phNode())
+        _glBindBuffer _GL_TEXTURE_BUFFER, 0
+        EXIT SUB
+    END IF
+
+    _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(2): _glBufferData _GL_SHADER_STORAGE_BUFFER, boneCount * 48, _OFFSET(phBoneRows()), _GL_STREAM_DRAW
+    _glUseProgram pSkin
+    FOR i = 0 TO 3: _glBindBufferBase _GL_SHADER_STORAGE_BUFFER, i, buf(i): NEXT
+    _glUniform1i _glGetUniformLocation(pSkin, "skinDualQuat"), ph.dualQuat
+    FOR i = 0 TO phActing - 1
+        n = pmCount&(phActor(i).model, 0)
+        _glUniform4i _glGetUniformLocation(pSkin, "skinLayout"), n, phActor(i).firstCorner, phActor(i).firstInfluence, phActor(i).firstBone
+        _glDispatchCompute (n + 63) \ 64, 1, 1
+    NEXT
+    _glMemoryBarrier _GL_SHADER_STORAGE_BARRIER_BIT
+
+    _glUseProgram pFillIn
+    _glBindBufferBase _GL_SHADER_STORAGE_BUFFER, 0, buf(3): _glBindBufferBase _GL_SHADER_STORAGE_BUFFER, 1, buf(4)
+    _glBindBufferBase _GL_SHADER_STORAGE_BUFFER, 2, thingBuffer: _glBindBufferBase _GL_SHADER_STORAGE_BUFFER, 3, beforeBuffer
+    _glUniform1i _glGetUniformLocation(pFillIn, "howMany"), phMovers
+    FOR i = 1 TO passes
+        _glDispatchCompute (phMovers + 63) \ 64, 1, 1
+        _glMemoryBarrier _GL_SHADER_STORAGE_BARRIER_BIT
+    NEXT
+
+    _glUseProgram pRefit
+    _glBindBufferBase _GL_SHADER_STORAGE_BUFFER, 0, buf(5): _glBindBufferBase _GL_SHADER_STORAGE_BUFFER, 1, thingBuffer
+    _glBindBufferBase _GL_SHADER_STORAGE_BUFFER, 2, nodeBuffer
+    FOR i = 0 TO phLevels - 1
+        n = phLevel(i + 1) - phLevel(i)
+        _glUniform1i _glGetUniformLocation(pRefit, "firstNode"), phLevel(i)
+        _glUniform1i _glGetUniformLocation(pRefit, "howMany"), n
+        _glDispatchCompute (n + 63) \ 64, 1, 1
+        _glMemoryBarrier _GL_SHADER_STORAGE_BARRIER_BIT
+    NEXT
+    _glMemoryBarrier _GL_TEXTURE_FETCH_BARRIER_BIT
+    FOR i = 0 TO 3: _glBindBufferBase _GL_SHADER_STORAGE_BUFFER, i, 0: NEXT
+    _glBindBuffer _GL_SHADER_STORAGE_BUFFER, 0
+    _glUseProgram 0
+END SUB
+
+FUNCTION phMakeCompute~& (part AS STRING)
+    DIM AS _UNSIGNED LONG p, s
+    DIM AS LONG ok, length
+    DIM source AS STRING, pointer AS _OFFSET, info AS STRING * 2000
+    SELECT CASE part
+        CASE "phSskin": source = _EMBEDDED$("phSskin")
+        CASE "phSfill": source = _EMBEDDED$("phSfill")
+        CASE "phSrefit": source = _EMBEDDED$("phSrefit")
+    END SELECT
+    source = "#version 430 core" + CHR$(10) + source
+    p = _glCreateProgram: s = _glCreateShader(_GL_COMPUTE_SHADER)
+    pointer = _OFFSET(source): length = LEN(source)
+    _glShaderSource s, 1, _OFFSET(pointer), _OFFSET(length)
+    _glCompileShader s
+    _glAttachShader p, s
+    _glDeleteShader s
+    _glLinkProgram p
+    _glGetProgramiv p, _GL_LINK_STATUS, _OFFSET(ok)
+    IF ok = 0 AND LEN(phError$) = 0 THEN
+        _glGetShaderInfoLog s, LEN(info), _OFFSET(length), _OFFSET(info)
+        phError$ = "Shader (" + part + "):" + CHR$(10) + LEFT$(info, length)
+    END IF
+    phMakeCompute~& = p
+END FUNCTION
+
+'$INCLUDE:'photon.bm'

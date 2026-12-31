@@ -16,6 +16,7 @@ Paths are below `Templates/BaseGame/game/core/`. The `#include` lines are gone, 
 | `cloudsCommon.glsl` | `postFX/scripts/Clouds/cloudsCommon.hlsl` | Without the published noise formula, see below |
 | `cloudsPasses.glsl` | `postFX/scripts/Clouds/cloudsPasses.hlsl` | The camera comes without matrices |
 | `weatherMaterial.glsl` | `rendering/shaders/weatherMaterial.hlsl` | Only the seasons and the snow |
+| `skin.glsl` | `rendering/shaders/skinBufC.hlsl`, commit `a381ac614` | As GLSL, without tangents and morphed poses |
 
 ## Rewritten after the same author's C++ and shaders
 
@@ -27,12 +28,15 @@ These are new, but follow how TorquePhoton does it or use its numbers.
 | `noise.glsl` | `volumetricClouds.cpp` |
 | `trace.glsl` | `RT/rtPathTraceC.hlsl` |
 | `filter.glsl` | `RT/rtPathTraceFilterC.hlsl` |
+| Dual quaternions in `models.h` | `ts/tsDualQuat.h` |
 
 TorquePhoton traces rays with the graphics card's ray tracing hardware through Vulkan. OpenGL has no access to that, so the search tree in `phBuild` and the way rays walk through it in `trace.glsl` were written for this library.
 
 ## Written for this library
 
-`photon.bi`, `photon.bm` and the examples, and in `shaders/`: `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
+`photon.bi`, `photon.bm`, `models.bi`, `models.bm`, the rest of `models.h`, the examples and `make_walker.py` with the `walker.glb` it makes, and in `shaders/`: `fill`, `refit`, `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
+
+Models are read with Assimp, which is not part of this folder and has [its own license](../../licenses/license_assimp.txt).
 
 ## Left out on purpose
 
