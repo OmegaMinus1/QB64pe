@@ -468,7 +468,6 @@ SUB phLandMake (far AS LONG, fromI AS LONG, fromJ AS LONG, toI AS LONG, toJ AS L
     phLandMark at + ja * n + ia, (jb - ja) * n + w
     phLandTops far, ia, ja, ib, jb
     phLandEdited = -1
-    $CHECKING:ON
     EXIT SUB
 
     lay: 'paint over what is there: t how much
@@ -479,6 +478,7 @@ SUB phLandMake (far AS LONG, fromI AS LONG, fromJ AS LONG, toI AS LONG, toJ AS L
     pr(k) = pr(k) * (1 - t) + cr * t: pg(k) = pg(k) * (1 - t) + cg * t: pb(k) = pb(k) * (1 - t) + cb * t
     laid(k) = laid(k) * (1 - t) + t: grass(k) = grass(k) * (1 - t) + grassy * t
     RETURN
+    $CHECKING:ON
 END SUB
 
 'Lifts a part of the near ground by the snow on it. Softly, because the snow's cells are twice as big: a point on a cell

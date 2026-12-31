@@ -729,7 +729,9 @@ SUB phDraw STATIC
     DIM AS SINGLE dt, current, oc, precip, snowPart, rain, snowing, cold, sunX, sunY, sunZ, moonX, moonY, moonZ, a, b, c, dec, lx, ly, lz, up, sunUp, exposure, dark, cap
     DIM AS SINGLE fx, fy, fz, rx, ry, ux, uy, uz, halfW, halfH, oe(3), of(3), orr(3), ou(3), mie, strike, boltYaw, boltSeed, sinP, cosP, cloudLow, cloudTop, texel, wet
     DIM AS SINGLE glare, wasHour, wasSeason, wasWeather, wasSnow, jump
-    DIM key$, oldKey$, camera$, oldCamera$, need$
+    DIM key$, oldKey$, camera$, oldCamera$, need$, airNow$, airWas$, skyNow$, skyWas$
+    DIM AS LONG newAir, newSky, newShadow, newClouds
+    DIM AS SINGLE mapX, mapY
 
     IF LEN(phError$) THEN EXIT SUB
     _glGetIntegerv _GL_VIEWPORT, _OFFSET(v())
@@ -963,7 +965,13 @@ SUB phDraw STATIC
     _glBindFramebuffer _GL_FRAMEBUFFER, fbo
     _glBindVertexArray vao
     mie = _MAX(ph.haze, .05) * (1 + 2.5 * oc + 3 * precip)
+    'made again only when something of it has changed: the first two by the haze, the others by the sun and the weather, too
+    airNow$ = _MK$(SINGLE, mie)
+    skyNow$ = airNow$ + _MK$(SINGLE, sunX) + _MK$(SINGLE, sunY) + _MK$(SINGLE, sunZ) + _MK$(SINGLE, moonX) + _MK$(SINGLE, moonY) + _MK$(SINGLE, moonZ) + _MK$(SINGLE, oc) + _MK$(SINGLE, rain) + _MK$(SINGLE, snowing) + _MK$(SINGLE, glare) + _MK$(SINGLE, INT(ph.z))
     FOR i = 0 TO 3
+        IF i < 2 AND airNow$ = airWas$ THEN _CONTINUE
+        IF skyNow$ = skyWas$ THEN EXIT FOR
+        IF i < 2 THEN newAir = -1 ELSE newSky = -1
         SELECT CASE i
             CASE 0: phProgram = pTrans: phTo 256, 64, tTrans: a = 256: b = 64
             CASE 1: phProgram = pMulti: phTo 32, 32, tMulti: a = 32: b = 32
@@ -981,6 +989,7 @@ SUB phDraw STATIC
         ph4f "weatherLight", phMix(1, .3, oc), phMix(1, .75, oc) * phMix(1, .75, precip), 0, 0
         phFill
     NEXT
+    airWas$ = airNow$: skyWas$ = skyNow$
 
     '--- the clouds' settings, as TorquePhoton's VolumetricClouds has them (Copyright (c) 2026 Matthew A Motsinger) ---
     cloudLow = 1500: cloudTop = 4000
@@ -992,8 +1001,15 @@ SUB phDraw STATIC
 
     '--- what the clouds let through, and how they look from here, for everything lit ---
     IF ph.clouds THEN
-        FOR i = 0 TO 1
-            IF i = 0 THEN phProgram = pShadow: phTo 256, 256, tShadow ELSE phProgram = pSky: phTo 128, 64, tSky
+        FOR i = 0 TO 1 'in turns, as clouds are slow
+            IF haveCloud AND (frame AND 1) <> i THEN _CONTINUE
+            IF i = 0 THEN
+                phProgram = pShadow: phTo 256, 256, tShadow: newShadow = -1
+                texel = 8000 / 256: a = (cloudLow - ph.z) / _MAX(lz, .15)
+                mapX = INT((ph.x + lx * a) / texel + .5) * texel: mapY = INT((ph.y + ly * a) / texel + .5) * texel
+            ELSE
+                phProgram = pSky: phTo 128, 64, tSky: newClouds = -1
+            END IF
             _glUseProgram phProgram
             GOSUB clouds
             IF i = 0 THEN ph4f "cloudMarchSize", 256, 256, 1 / 256, 1 / 256 ELSE ph4f "cloudMarchSize", 128, 64, 1 / 128, 1 / 64
@@ -1059,11 +1075,11 @@ SUB phDraw STATIC
         IF hasLand THEN phLandGive ph.hardware ELSE ph4f "landShape", 1, 1, 0, 0
     $END IF
     IF ph.hardware THEN
-        phCopy tTrans, _GL_TEXTURE_2D, tShare(0), _GL_TEXTURE_RECTANGLE, 256, 64
-        phCopy tView, _GL_TEXTURE_2D, tShare(1), _GL_TEXTURE_RECTANGLE, 256, 128
-        phCopy tProbe, _GL_TEXTURE_2D, tShare(2), _GL_TEXTURE_RECTANGLE, 3, 1
-        phCopy tShadow, _GL_TEXTURE_2D, tShare(3), _GL_TEXTURE_RECTANGLE, 256, 256
-        phCopy tSky, _GL_TEXTURE_2D, tShare(4), _GL_TEXTURE_RECTANGLE, 128, 64
+        IF newAir THEN phCopy tTrans, _GL_TEXTURE_2D, tShare(0), _GL_TEXTURE_RECTANGLE, 256, 64
+        IF newSky THEN phCopy tView, _GL_TEXTURE_2D, tShare(1), _GL_TEXTURE_RECTANGLE, 256, 128: phCopy tProbe, _GL_TEXTURE_2D, tShare(2), _GL_TEXTURE_RECTANGLE, 3, 1
+        IF newShadow THEN phCopy tShadow, _GL_TEXTURE_2D, tShare(3), _GL_TEXTURE_RECTANGLE, 256, 256
+        IF newClouds THEN phCopy tSky, _GL_TEXTURE_2D, tShare(4), _GL_TEXTURE_RECTANGLE, 128, 64
+        newAir = 0: newSky = 0: newShadow = 0: newClouds = 0
         _glFlush 'Metal has to see it
         IF phmTrace&(now, tw, th) = 0 THEN phError$ = phmError$: EXIT SUB
         i = 5 + now * 3
@@ -1193,9 +1209,7 @@ SUB phDraw STATIC
     ph4f "cloudWind", drift(0), drift(1), drift(2), drift(3)
     ph4f "cloudWind2", drift(4), drift(5), frame AND 1023, .15 * (cloudTop - cloudLow) / 9000
     ph4f "cloudMarch", 64, 6, .75, 1
-    texel = 8000 / 256
-    a = (cloudLow - ph.z) / _MAX(lz, .15)
-    ph4f "cloudShadowMap", INT((ph.x + lx * a) / texel + .5) * texel, INT((ph.y + ly * a) / texel + .5) * texel, 1 / 8000, -(sunUp > 0)
+    ph4f "cloudShadowMap", mapX, mapY, 1 / 8000, -(sunUp > 0)
     ph4f "cloudLook", .8, _D2R(ph.windYaw), dark, 0
     RETURN
 END SUB

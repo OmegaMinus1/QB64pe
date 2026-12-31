@@ -10,6 +10,7 @@
 #include <IOSurface/IOSurface.h>
 #include <OpenGL/OpenGL.h>
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <objc/message.h>
@@ -55,15 +56,24 @@ struct Group { // things with a tree of their own
     std::vector<uint32_t> things;
     id tree = nil, scratch = nil, desc = nil, shape = nil;
 };
+struct Piece { id tree = nil, desc = nil, shape = nil; bool changed = false, look = false, shown = false, now = false, much = false; int waits = 0; }; // of the ground
 struct Actor { int thing, things, corner, corners, influence, bone; }; // where each of them starts, and how many it has
 
-inline id device, queue, pipeline, skinner, filler, table, thingsNow, thingsBefore, moved, corners, influences, movers, bones, running[3], mats, land, balls, firstOf, thingOf, over, overDesc, overScratch, timed, surfaceTex[11];
+inline id device, queue, pipeline, skinner, filler, raiser, table, thingsNow, thingsBefore, moved, corners, influences, movers, bones, running[3], mats, land, balls, firstOf, thingOf, over, overDesc, overScratch, timed, surfaceTex[11];
+// The ground: the near grid of terrain.bm in 8 x 8 pieces of 128 x 128 cells, then its water, the far grid and its water.
+// Only pieces which change have to be made again.
+constexpr int AROW = 8, ACROSS = 128, FAR_GROUND = 2 * AROW * AROW, FAR_WATER = FAR_GROUND + 1, PIECES = FAR_WATER + 1, FAR_POINTS = 1048576;
+inline Piece pieces[PIECES];
+inline id raised, innerCorners, outerCorners, fitScratch;
+inline unsigned long outerCount, fitSize;
+inline bool overStale;
 inline int frame, thingCount, moverCount, textures, dual, passes;
-inline bool rebuild;
+inline bool rebuild, overChanged;
 inline std::vector<Thing> things;
 inline std::vector<int> which;
 inline std::vector<Actor> actors;
 inline std::vector<Group> groups;
+inline std::vector<uint32_t> firsts;
 inline std::map<std::string, Uniform> uniforms;
 inline std::vector<F4> values;
 inline std::vector<std::string> textureNames, bufferNames;
@@ -186,6 +196,33 @@ kernel void fill(device const float4 *skinned [[buffer(0)]], device const int4 *
    things[t + 1].xyz = skinned[w.y * 2].xyz - a;
    things[t + 2].xyz = skinned[w.z * 2].xyz - a;
 }
+
+// Corners for the ground of terrain.bm, out of its heights or its water's: which one says the far grid, water, and where
+// its corners start; from says the first
+kernel void raise(device const float4 *land [[buffer(0)]], device packed_float3 *corners [[buffer(1)]], constant int4 &which [[buffer(2)]],
+                  constant int2 &from [[buffer(3)]], constant float2 &cells [[buffer(4)]], uint2 at [[thread_position_in_grid]])
+{
+   bool far = which.x != 0, water = which.y != 0;
+   int2 c = int2(at) + from, q;
+   int n = far ? 256 : 1024;
+   q = min(c, n - 1);
+   float4 p = land[(far ? 1048576 : 0) + q.y * n + q.x];
+   float2 place = float2(c - n / 2) * (far ? cells.y : cells.x);
+   float z = water ? p.y : p.x;
+   if (!far && (c.x == 0 || c.y == 0 || c.x == n || c.y == n))
+   {
+      if (!water)          // the near grid's edge meets the far grid, and lies a little over it
+      {
+         float2 f = place / cells.y + 128.0;
+         int2 g = min(int2(f), 254);
+         f -= float2(g);
+         int k = 1048576 + g.y * 256 + g.x;
+         z = mix(mix(land[k].x, land[k + 1].x, f.x), mix(land[k + 256].x, land[k + 257].x, f.x), f.y);
+      }
+      place += (float2(c == n) - float2(c == 0)) * 0.02;
+   }
+   corners[which.z + c.y * (far ? 256 : 1025) + c.x] = float3(place, z);
+}
 )M";
 
 // In the tracer, in place of its own walk through the scene's boxes
@@ -198,18 +235,29 @@ float4 gl_FragCoord;
 int walk(float3 o, float3 d, float tMin, thread float &t, thread float2 &uv, bool shadow)
 {
    uv = 0.0;
-   if (nodeCount == 0)
+   landFound = 0;
+   uint mask = nodeCount == 0 ? 0 : shadow && !glassBlocks ? 1 : 3;     // glass has 2 as its mask, the ground 4
+   if (landToo)
+      mask |= 4;
+   if (mask == 0)
       return -1;
    intersector<triangle_data, instancing> finder;
    finder.accept_any_intersection(shadow);
    finder.assume_geometry_type(geometry_type::triangle | geometry_type::bounding_box);
-   auto hit = finder.intersect(ray(o, d, tMin, t), tree, shadow && !glassBlocks ? 1 : 3, table);     // glass has 2 as its mask
+   finder.set_triangle_cull_mode(triangle_cull_mode::back);     // only the ground's: what starts just below it may leave
+   auto hit = finder.intersect(ray(o, d, tMin, t), tree, mask, table);
    if (hit.type == intersection_type::none)
       return -1;
    t = hit.distance;
    if (hit.type == intersection_type::triangle)
       uv = hit.triangle_barycentric_coord;
-   return shadow ? 0 : int(thingOf[firstOf[hit.instance_id] + hit.primitive_id]);
+   uint first = firstOf[hit.instance_id];
+   if (first >= 0x80000000u)
+   {
+      landFound = int(first & 7u);
+      return shadow ? 0 : -1;
+   }
+   return shadow ? 0 : int(thingOf[first + hit.primitive_id]);
 }
 )M";
 
@@ -336,8 +384,9 @@ inline void build(id encoder, id desc, id tree, id scratch) {
 inline void clearTrees() {
     for (Group &g : groups)
         drop(g.tree), drop(g.scratch), drop(g.desc), drop(g.shape);
-    groups.clear();
-    drop(over), drop(overDesc), drop(overScratch), drop(balls), drop(firstOf), drop(thingOf);
+    groups.clear(), firsts.clear();
+    drop(balls), drop(thingOf);
+    overChanged = true;
 }
 
 inline bool buildTrees() {
@@ -364,14 +413,12 @@ inline bool buildTrees() {
     if (groups.empty())
         return true;
 
-    std::vector<uint32_t> first, all;
+    std::vector<uint32_t> all;
     std::vector<F4> round;
-    std::vector<Instance> instances;
-    std::vector<id> trees;
     id commands = call(queue, "commandBuffer");
     id e = call(commands, "accelerationStructureCommandEncoder");
     for (Group &g : groups) {
-        first.push_back((uint32_t)all.size());
+        firsts.push_back((uint32_t)all.size());
         all.insert(all.end(), g.things.begin(), g.things.end());
         const char *type = g.kind & 1 ? "MTLAccelerationStructureBoundingBoxGeometryDescriptor" : "MTLAccelerationStructureTriangleGeometryDescriptor";
         g.shape = call(call(id(objc_getClass(type)), "descriptor"), "retain");
@@ -412,14 +459,39 @@ inline bool buildTrees() {
         if (!g.tree)
             return failed("No memory for the scene's tree", nil);
         build(e, g.desc, g.tree, g.scratch);
-        Instance n = {};
-        n.turn[0][0] = n.turn[1][1] = n.turn[2][2] = 1;
-        n.mask = g.kind & 2 ? 2 : 1, n.tree = (uint32_t)trees.size();
-        instances.push_back(n), trees.push_back(g.tree);
     }
     call<void>(e, "endEncoding");
-    balls = buffer(round.data(), round.size() * 16);
-    firstOf = buffer(first.data(), first.size() * 4), thingOf = buffer(all.data(), all.size() * 4);
+    balls = buffer(round.data(), round.size() * 16), thingOf = buffer(all.data(), all.size() * 4);
+    call<void>(commands, "commit");
+    call<void>(commands, "waitUntilCompleted");
+    if (id bad = call(commands, "error"))
+        return failed("The scene's tree", bad);
+    return true;
+}
+
+// The tree over all trees: the things' and the ground's
+inline void makeOver() {
+    overChanged = false;
+    drop(over), drop(overDesc), drop(overScratch), drop(firstOf);
+    std::vector<uint32_t> first = firsts;
+    std::vector<Instance> instances;
+    std::vector<id> trees;
+    const auto add = [&](id tree, uint32_t mask, uint32_t options) {
+        Instance n = {};
+        n.turn[0][0] = n.turn[1][1] = n.turn[2][2] = 1;
+        n.options = options, n.mask = mask, n.tree = (uint32_t)trees.size();
+        instances.push_back(n), trees.push_back(tree);
+    };
+    for (const Group &g : groups)
+        add(g.tree, g.kind & 2 ? 2 : 1, 1); // 1: seen from both sides
+    for (int i = 0; i < PIECES; i++)
+        if (pieces[i].tree && pieces[i].shown) {
+            add(pieces[i].tree, 4, 0);
+            first.push_back(0x80000000u + (i < FAR_GROUND ? 1 + i / (AROW * AROW) : 3 + i - FAR_GROUND)); // as landWalk says it
+        }
+    if (trees.empty())
+        return;
+    firstOf = buffer(first.data(), first.size() * 4);
     overDesc = call(call(id(objc_getClass("MTLInstanceAccelerationStructureDescriptor")), "descriptor"), "retain");
     call<void>(overDesc, "setInstancedAccelerationStructures:", call(id(objc_getClass("NSArray")), "arrayWithObjects:count:", trees.data(), (unsigned long)trees.size()));
     call<void>(overDesc, "setInstanceCount:", (unsigned long)instances.size());
@@ -427,16 +499,9 @@ inline bool buildTrees() {
     call<void>(overDesc, "setInstanceDescriptorBuffer:", places);
     drop(places);
     start(overDesc, over, overScratch);
-    e = call(commands, "accelerationStructureCommandEncoder");
-    build(e, overDesc, over, overScratch);
-    call<void>(e, "endEncoding");
-    call<void>(commands, "commit");
-    call<void>(commands, "waitUntilCompleted");
-    if (id bad = call(commands, "error"))
-        return failed("The scene's tree", bad);
-    call<void>(table, "setBuffer:offset:atIndex:", balls, 0ul, 0ul);
+    if (balls)
+        call<void>(table, "setBuffer:offset:atIndex:", balls, 0ul, 0ul);
     call<void>(table, "setBuffer:offset:atIndex:", firstOf, 0ul, 1ul);
-    return true;
 }
 
 inline void fitTrees(id commands) { // the characters' trees, to where their corners are now
@@ -445,9 +510,139 @@ inline void fitTrees(id commands) { // the characters' trees, to where their cor
         if (g.actor >= 0)
             call<void>(e, "refitAccelerationStructure:descriptor:destination:scratchBuffer:scratchBufferOffset:", g.tree, g.desc, id(nil), g.scratch, 0ul);
     call<void>(e, "endEncoding");
-    e = call(commands, "accelerationStructureCommandEncoder");
-    build(e, overDesc, over, overScratch);
+}
+
+//--- The ground -------------------------------------------------------------------------------------------------------
+
+// Which pieces differ, before new numbers are copied over the old ones
+inline void compareGround(const F4 *old, const F4 *now, int from, int to, bool all) {
+    for (int k = from; k < std::min(to, FAR_POINTS + 256 * 256);) { // up to 128 points of a row at a time
+        const bool far = k >= FAR_POINTS;
+        const int end = std::min(to, k / ACROSS * ACROSS + ACROSS), i = k % 1024 / ACROSS, row = k / 1024;
+        bool ground = all, water = all, much = all;
+        for (int p = k; p < end; p++)
+            ground |= old[p].x != now[p].x, water |= old[p].y != now[p].y, much |= std::abs(old[p].x - now[p].x) > .03f;
+        if (far) {
+            pieces[FAR_GROUND].changed |= ground, pieces[FAR_WATER].changed |= water, pieces[FAR_WATER].look |= ground || water;
+            pieces[FAR_GROUND].much = pieces[FAR_WATER].much = true;
+            if (ground) // the near grid's edge follows
+                for (int a = 0; a < AROW; a++)
+                    for (int p : {a, (AROW - 1) * AROW + a, a * AROW, a * AROW + AROW - 1})
+                        pieces[p].changed = pieces[p].much = true;
+        } else if (ground || water)
+            for (int y = std::max(row - 1, 0) / ACROSS; y <= row / ACROSS; y++) // the first of a piece is the last of the one before
+                for (int x = k % ACROSS ? i : std::max(i - 1, 0); x <= i; x++) {
+                    Piece &over = pieces[AROW * AROW + y * AROW + x];
+                    Piece &under = pieces[y * AROW + x];
+                    under.changed |= ground, under.now |= ground, under.much |= much;
+                    over.changed |= water, over.look = over.much = true;
+                }
+        k = end;
+    }
+}
+
+// Is there water above the ground? Without it a piece needs no tree
+inline bool isWet(const F4 *p, int piece) {
+    const bool far = piece == FAR_WATER;
+    const int n = far ? 256 : 1024, many = far ? 256 : ACROSS + 1, q = far ? 0 : piece - AROW * AROW;
+    for (int y = q / AROW * ACROSS; y < std::min(n, q / AROW * ACROSS + many); y++)
+        for (int x = q % AROW * ACROSS; x < std::min(n, q % AROW * ACROSS + many); x++) {
+            const F4 &a = p[(far ? FAR_POINTS : 0) + y * n + x];
+            if (a.y > a.x)
+                return true;
+        }
+    return false;
+}
+
+// Makes the ground's triangles follow its numbers. Trees are made once, and then only fitted to where their corners went.
+inline bool raiseGround(id commands) {
+    std::vector<int> todo;
+    const F4 *now = call<const F4 *>(land, "contents");
+    for (int i = 0; i < PIECES; i++) {
+        Piece &p = pieces[i];
+        const bool water = i == FAR_WATER || (i >= AROW * AROW && i < FAR_GROUND);
+        const bool shown = !water || (p.look ? isWet(now, i) : p.shown);
+        overChanged |= shown != p.shown;
+        p.shown = shown, p.look = false;
+        // Falling snow changes a piece a little in several pictures, then leaves it alone for a while: once is enough
+        const bool wait = p.tree && p.now && !p.much && p.waits < 4;
+        p.now = false;
+        if (wait)
+            p.waits++;
+        else if (shown && (p.changed || !p.tree)) // a hidden one waits until it's needed
+            todo.push_back(i), p.changed = p.much = false, p.waits = 0;
+    }
+    if (todo.empty())
+        return true;
+
+    if (!raised) {
+        raised = call(device, "newBufferWithLength:options:", (2ul * 1025 * 1025 + 2 * 256 * 256) * 12, 32ul);
+        std::vector<uint32_t> inner, outer;
+        const auto cell = [](std::vector<uint32_t> &to, uint32_t a, uint32_t wide) { to.insert(to.end(), {a, a + 1, a + wide, a + 1, a + wide + 1, a + wide}); };
+        for (int y = 0; y < ACROSS; y++)
+            for (int x = 0; x < ACROSS; x++)
+                cell(inner, y * 1025 + x, 1025);
+        for (int y = 0; y < 255; y++)
+            for (int x = 0; x < 255; x++)
+                if (std::min(x, y) < 112 || std::max(x, y) >= 144) // the near grid is there
+                    cell(outer, y * 256 + x, 256);
+        innerCorners = buffer(inner.data(), inner.size() * 4), outerCorners = buffer(outer.data(), outer.size() * 4);
+        outerCount = outer.size() / 3;
+    }
+    const float *shape = &values[uniforms["landShape"].slot].x;
+    id e = call(commands, "computeCommandEncoder");
+    call<void>(e, "setComputePipelineState:", raiser);
+    call<void>(e, "setBuffer:offset:atIndex:", land, 0ul, 0ul);
+    call<void>(e, "setBuffer:offset:atIndex:", raised, 0ul, 1ul);
+    call<void>(e, "setBytes:length:atIndex:", (const void *)shape, 8ul, 4ul);
+    const auto start = [](int i) { return i < AROW * AROW ? 0 : i < FAR_GROUND ? 1025 * 1025 : 2 * 1025 * 1025 + (i - FAR_GROUND) * 256 * 256; };
+    for (int i : todo) {
+        const bool far = i >= FAR_GROUND;
+        const int which[4] = {far, i == FAR_WATER || (!far && i >= AROW * AROW), start(i), 0};
+        const int from[2] = {far ? 0 : i % AROW * ACROSS, far ? 0 : i / AROW % AROW * ACROSS};
+        const unsigned long many = far ? 256 : ACROSS + 1;
+        call<void>(e, "setBytes:length:atIndex:", (const void *)which, 16ul, 2ul);
+        call<void>(e, "setBytes:length:atIndex:", (const void *)from, 8ul, 3ul);
+        call<void>(e, "dispatchThreads:threadsPerThreadgroup:", Grid{many, many, 1}, Grid{8, 8, 1});
+    }
     call<void>(e, "endEncoding");
+
+    e = call(commands, "accelerationStructureCommandEncoder");
+    unsigned long at = 0;
+    for (int i : todo) {
+        Piece &p = pieces[i];
+        const bool far = i >= FAR_GROUND;
+        if (!p.tree) {
+            p.shape = call(call(id(objc_getClass("MTLAccelerationStructureTriangleGeometryDescriptor")), "descriptor"), "retain");
+            call<void>(p.shape, "setOpaque:", true);
+            call<void>(p.shape, "setVertexBuffer:", raised);
+            call<void>(p.shape, "setVertexBufferOffset:", (start(i) + (far ? 0ul : i / AROW % AROW * ACROSS * 1025 + i % AROW * ACROSS)) * 12ul);
+            call<void>(p.shape, "setVertexStride:", 12ul);
+            call<void>(p.shape, "setIndexBuffer:", far ? outerCorners : innerCorners);
+            call<void>(p.shape, "setIndexType:", 1ul);
+            call<void>(p.shape, "setTriangleCount:", far ? outerCount : ACROSS * ACROSS * 2ul);
+            p.desc = call(call(id(objc_getClass("MTLPrimitiveAccelerationStructureDescriptor")), "descriptor"), "retain");
+            call<void>(p.desc, "setGeometryDescriptors:", call(id(objc_getClass("NSArray")), "arrayWithObject:", p.shape));
+            call<void>(p.desc, "setUsage:", 1ul); // can be fitted again
+            id scratch = nil;
+            phm::start(p.desc, p.tree, scratch);
+            if (!p.tree)
+                return failed("No memory for the ground's tree", nil);
+            build(e, p.desc, p.tree, scratch);
+            drop(scratch); // the command keeps it
+            overChanged = true;
+            continue;
+        }
+        if (!fitScratch) { // room for all of them at once, so none has to wait
+            fitSize = (call<TreeSizes>(device, "accelerationStructureSizesWithDescriptor:", pieces[FAR_GROUND].desc).refit + 255) / 256 * 256;
+            fitSize = std::max(fitSize, (call<TreeSizes>(device, "accelerationStructureSizesWithDescriptor:", pieces[0].desc).refit + 255) / 256 * 256);
+            fitScratch = call(device, "newBufferWithLength:options:", std::max(fitSize, 256ul) * PIECES, 32ul);
+        }
+        call<void>(e, "refitAccelerationStructure:descriptor:destination:scratchBuffer:scratchBufferOffset:", p.tree, p.desc, id(nil), fitScratch, fitSize * at++);
+    }
+    call<void>(e, "endEncoding");
+    overStale = true;
+    return true;
 }
 
 inline void moveActors(id commands) { // bends the characters with their bones, and puts their corners into the triangles
@@ -489,12 +684,14 @@ inline bool prepare(const char *glsl) {
     call<void>(t, "setFunctionCount:", 1ul);
     table = call(pipeline, "newIntersectionFunctionTableWithDescriptor:", t);
     call<void>(table, "setFunction:atIndex:", call(pipeline, "functionHandleWithFunction:", hit), 0ul);
-    id skin = call(library, "newFunctionWithName:", text("skin")), fill = call(library, "newFunctionWithName:", text("fill"));
+    id skin = call(library, "newFunctionWithName:", text("skin")), fill = call(library, "newFunctionWithName:", text("fill")),
+       raise = call(library, "newFunctionWithName:", text("raise"));
     skinner = call(device, "newComputePipelineStateWithFunction:error:", skin, &e);
     filler = call(device, "newComputePipelineStateWithFunction:error:", fill, &e);
-    if (!skinner || !filler)
+    raiser = call(device, "newComputePipelineStateWithFunction:error:", raise, &e);
+    if (!skinner || !filler || !raiser)
         return failed("Metal shader", e);
-    drop(d), drop(t), drop(main), drop(hit), drop(skin), drop(fill), drop(library);
+    drop(d), drop(t), drop(main), drop(hit), drop(skin), drop(fill), drop(raise), drop(library);
     return true;
 }
 } // namespace phm
@@ -573,8 +770,10 @@ inline void phmMove(uintptr_t bonesAt, int32_t count, int32_t dualQuat, int32_t 
 // A part of the ground's numbers, four together: from and count say which
 inline void phmLand(uintptr_t numbers, int32_t from, int32_t count, int32_t total) {
     phm::Pool pool;
-    if (!phm::land)
+    const bool all = !phm::land;
+    if (all)
         phm::land = phm::buffer(nullptr, total * 16ul);
+    phm::compareGround(phm::call<const phm::F4 *>(phm::land, "contents"), (const phm::F4 *)numbers, from, from + count, all);
     memcpy(phm::call<char *>(phm::land, "contents") + from * 16l, (const char *)numbers + from * 16l, count * 16ul);
 }
 
@@ -619,8 +818,18 @@ inline int32_t phmTrace(int32_t now, int32_t w, int32_t h) {
         rebuild = false;
         commands = call(queue, "commandBuffer");
     } else if (passes)
-        fitTrees(commands);
+        fitTrees(commands), overStale = true;
     passes = 0;
+    if (land && !raiseGround(commands))
+        return 0;
+    if (overChanged)
+        makeOver(), overStale = true;
+    if (overStale && over) {
+        id e = call(commands, "accelerationStructureCommandEncoder");
+        build(e, overDesc, over, overScratch);
+        call<void>(e, "endEncoding");
+    }
+    overStale = false;
     id e = call(commands, "computeCommandEncoder");
     call<void>(e, "setComputePipelineState:", pipeline);
     call<void>(e, "setBytes:length:atIndex:", (const void *)values.data(), (unsigned long)values.size() * 16, 0ul);
@@ -634,10 +843,14 @@ inline int32_t phmTrace(int32_t now, int32_t w, int32_t h) {
         call<void>(e, "setAccelerationStructure:atBufferIndex:", over, at);
         for (Group &g : groups)
             call<void>(e, "useResource:usage:", g.tree, 1ul);
+        for (Piece &p : pieces)
+            if (p.tree && p.shown)
+                call<void>(e, "useResource:usage:", p.tree, 1ul);
         // Metal doesn't see by itself what ballHit reads
-        call<void>(e, "useResource:usage:", balls, 1ul);
+        if (balls)
+            call<void>(e, "useResource:usage:", balls, 1ul);
         call<void>(e, "useResource:usage:", firstOf, 1ul);
-        give(firstOf, at + 2), give(thingOf, at + 3);
+        give(firstOf, at + 2), give(thingOf ? thingOf : firstOf, at + 3);
     }
     call<void>(e, "setIntersectionFunctionTable:atBufferIndex:", table, at + 1);
     const int old = 5 + (1 - now) * 3;

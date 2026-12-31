@@ -43,8 +43,22 @@ float landTop(bool far, int level, ivec2 q)
    return (q.y & 1) == 0 ? ((q.x & 1) == 0 ? four.x : four.y) : ((q.x & 1) == 0 ? four.z : four.w);
 }
 
+// The sea goes on beyond both grids
+bool landSea(vec3 o, vec3 d, inout float t)
+{
+   if (landLook.z <= -900.0 || d.z >= 0.0 || o.z <= landLook.z)
+      return false;
+   float sea = (landLook.z - o.z) / d.z;
+   vec2 p = abs(o.xy + d.xy * sea);
+   if (sea >= t || max(p.x, p.y) <= landShape.y * 127.0)
+      return false;
+   t = sea;
+   return true;
+}
+
 float landMix(vec4 four, vec2 f) { return mix(mix(four.x, four.y, f.x), mix(four.z, four.w, f.x), f.y); }
 
+#ifndef HARDWARE               // metaltrace.h makes triangles of the grids, which the hardware finds together with the things
 // Where a curve through a, m and b (at 0, 0.5 and 1) first goes below 0; 2 if it doesn't
 float landCross(float a, float m, float b)
 {
@@ -187,18 +201,9 @@ int landWalk(vec3 o, vec3 d, inout float t)
          }
       }
    }
-   if (landLook.z > -900.0 && d.z < 0.0 && o.z > landLook.z)
-   {
-      float sea = (landLook.z - o.z) / d.z;
-      vec2 p = abs(o.xy + d.xy * sea);
-      if (sea < t && max(p.x, p.y) > wide2)
-      {
-         t = sea;
-         return 5;
-      }
-   }
-   return 0;
+   return landSea(o, d, t) ? 5 : 0;
 }
+#endif
 
 //--- What it looks like ---------------------------------------------------------
 float landNoise(vec2 p)
@@ -320,7 +325,9 @@ void landSurface(vec3 o, vec3 d, float t, int what, bool first, out vec3 P, out 
    if (what == 2 || what == 4 || what == 5)
    {
       float level = what == 5 ? landLook.z : landMix(vec4(a.y, b.y, g.y, h.y), f), depth = what == 5 ? 12.0 : max(level - ground, 0.0);
+#ifndef HARDWARE
       P.z = level;
+#endif
       Ng = vec3(0.0, 0.0, 1.0);
       N = landRipples(P.xy, t);
       vec3 bed = landColor(P.xy, ground, 1.0, false, grass) * (1.0 - laid.x) + paint;
@@ -340,8 +347,12 @@ void landSurface(vec3 o, vec3 d, float t, int what, bool first, out vec3 P, out 
       return;
    }
 
+#ifdef HARDWARE
+   Ng = normalize(f.x + f.y < 1.0 ? vec3(a.x - b.x, a.x - g.x, cell) : vec3(g.x - h.x, b.x - h.x, cell));
+#else
    P.z = ground;
    Ng = normalize(vec3(mix(a.x - b.x, g.x - h.x, f.y), mix(a.x - g.x, b.x - h.x, f.x), cell));
+#endif
    vec4 west = vec4(landPoint(far, i + ivec2(-1, 0)).x, a.x, landPoint(far, i + ivec2(-1, 1)).x, g.x);
    vec4 east = vec4(b.x, landPoint(far, i + ivec2(2, 0)).x, h.x, landPoint(far, i + ivec2(2, 1)).x);
    vec4 south = vec4(landPoint(far, i + ivec2(0, -1)).x, landPoint(far, i + ivec2(1, -1)).x, a.x, b.x);

@@ -195,9 +195,9 @@ Of each full size picture, tracing takes 6 ms with ray tracing and 12 ms with pa
 | | Summer | Deep snow | Snow, path tracing |
 |---|---|---|---|
 | PC, a shader | 110 | 69 | 58 |
-| M5 MacBook, ray tracing hardware | 45 | 38 | 36 |
+| M5 MacBook, ray tracing hardware | 69 | 64 | 59 |
 
-The ground is not in the hardware's tree: rays go over it in the shader, which takes most of the time on Macs.
+With ray tracing hardware the ground is triangles in the hardware's tree, too. The graphics card makes them from the heights, in 64 pieces, and fits only those pieces again which you or the weather have changed. That takes about 230 MB more memory. In a shader, rays go over the heights themselves.
 
 ## Limits
 

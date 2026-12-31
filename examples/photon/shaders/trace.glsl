@@ -61,6 +61,8 @@ float rnd(int dim)
 
 //--- Finding what a ray meets --------------------------------------------------
 bool glassBlocks = false;    // for shadow rays: glass stops them
+bool landToo = false;        // the hardware's walk looks for the ground, too
+int landFound = 0;           // and this is what it met of it, as landWalk says it
 #ifndef HARDWARE             // metaltrace.h has its own walk
 float boxEntry(int node, vec3 o, vec3 inv, float tMax)
 {
@@ -168,12 +170,19 @@ bool blocked(vec3 o, vec3 d, float dist)
    vec2 uv;
    float t = dist;
 #ifdef LAND
+#ifndef HARDWARE
    if (landWalk(o, d, t) != 0)
       return true;
 #endif
+#endif
    if (groundMat >= 0 && d.z < 0.0 && o.z > 0.0 && -o.z / d.z < dist)
       return true;
-   return walk(o, d, 0.0, t, uv, true) >= 0;
+#ifdef LAND
+   landToo = landShape.w > 0.0;
+#endif
+   bool met = walk(o, d, 0.0, t, uv, true) >= 0;
+   landToo = false;
+   return met;
 }
 
 // Can rain and snow fall here? first: the camera sees it, at distance t
@@ -216,9 +225,24 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
    vec2 uv;
    t = FAR;
 #ifdef LAND
+#ifdef HARDWARE
+   landToo = landShape.w > 0.0;
+#else
    int land = landWalk(o, d, t);
 #endif
+#endif
    int i = walk(o, d, 0.0, t, uv, false);
+#ifdef LAND
+#ifdef HARDWARE
+   int land = landToo ? landFound : 0;
+   if (landToo && landSea(o, d, t))
+   {
+      land = 5;
+      i = -1;
+   }
+   landToo = false;
+#endif
+#endif
    int m;
    float hue = 0.0;          // a tree's own, 1 to 2
    vec3 painted = vec3(-1.0);

@@ -105,7 +105,7 @@ void main()
    {
       vec3 T;
       float far = min(dist, 200000.0) * atmoPlanet.w * airScale;
-      vec3 L = atmoScatter(vec3(0.0, 0.0, atmoPlanet.z), d, far, 10, false, T);
+      vec3 L = atmoScatter(vec3(0.0, 0.0, atmoPlanet.z), d, far, int(min(4.0 + dist * 0.001, 10.0)), false, T);     // near things need fewer steps
       c = c * T + L;
    }
    float reach = dist < 0.0 ? 4000.0 / max(d.z * 8.0 + 0.3, 0.3) : dist;
