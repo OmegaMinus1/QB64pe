@@ -44,6 +44,10 @@ SUB phClear
     phThings = 0: phMats = 0: phLamps = 0: phLooseLamps = 0: phGroundMat = -1
     phObjects = 0: phObThings = 0: phObNodes = 0: phObLamps = 0: phCopies = 0: phObFrom = -1
     phActing = 0: phActors = 0: phCorners = 0: phInfluences = 0: phBones = 0
+    $IF PH_MODELS = DEFINED THEN
+        phRigids = 0: phRigidGroups = 0: phRigidNew = 0
+        ERASE phModelMat
+    $END IF
 END SUB
 
 'Endless flat ground at height 0.
@@ -198,7 +202,7 @@ END SUB
 
 'Sorts the scene into a tree of boxes, so a ray only has to look at a few things, and hands it to the graphics card.
 SUB phBuild
-    DIM AS LONG i, n, sp, first, count, best, l, k, group, groups, total, still, j, o, lamps, own, at
+    DIM AS LONG i, n, sp, first, count, best, l, k, total, still, o, lamps, own, at
     DIM AS SINGLE size, r
     DO WHILE phUpload: _DELAY .001: LOOP
     'this runs to its end without stopping for SUB _GL, which is many times faster
@@ -244,22 +248,29 @@ SUB phBuild
     NEXT
     REDIM phNode(n * 2 + phActors * 2 + 3) AS phNodeType
     REDIM AS LONG phMoves(n * 2 + phActors * 2 + 3), phDeep(n * 2 + phActors * 2 + 3)
-    phNodes = 0: groups = phActors
-    IF n THEN phNodes = 1
-    j = n: n = 0: group = 0: IF still = 0 THEN group = 1
-    DO WHILE j > 0 AND group <= groups
-        IF group THEN l = phActor(group - 1).firstThing: count = phActor(group - 1).things ELSE l = 0: count = still
-        k = n
-        IF group < groups THEN 'a branch: this one, and all others
-            phMoves(n) = -1: phNode(n).first = phNodes: phNode(n).count = 0
-            k = phNodes: n = k + 1: phNodes = phNodes + 2
-            phDeep(k) = group + 1: phDeep(n) = group + 1
+    phNodes = SGN(n): sp = 0
+    IF phActors = 0 THEN
+        phNode(0).first = 0: phNode(0).count = n: phStack(0) = 0: sp = SGN(n)
+    ELSE
+        k = 0
+        IF still THEN 'what stands still, and all others
+            phMoves(0) = -1: phNode(0).first = 1: phNode(0).count = 0
+            phNode(1).first = 0: phNode(1).count = still
+            phDeep(1) = 1: phDeep(2) = 1
+            phStack(0) = 1: sp = 1: phNodes = 3: k = 2
         END IF
-        phNode(k).first = l: phNode(k).count = count: phMoves(k) = (group > 0)
-        phStack(sp) = k: sp = sp + 1
-        group = group + 1
-    LOOP
+        FOR i = 0 TO phActors - 1: phOrderOf(i) = i: NEXT
+        phBranch 0, phActors - 1, k, sp
+    END IF
+    k = phNodes
     phSplit sp, phThings
+    FOR i = k - 1 TO 0 STEP -1 'those above them, which phSplit didn't see, are around their two
+        IF phNode(i).count = 0 THEN
+            l = phNode(i).first
+            phNode(i).lx = _MIN(phNode(l).lx, phNode(l + 1).lx): phNode(i).ly = _MIN(phNode(l).ly, phNode(l + 1).ly): phNode(i).lz = _MIN(phNode(l).lz, phNode(l + 1).lz)
+            phNode(i).hx = _MAX(phNode(l).hx, phNode(l + 1).hx): phNode(i).hy = _MAX(phNode(l).hy, phNode(l + 1).hy): phNode(i).hz = _MAX(phNode(l).hz, phNode(l + 1).hz)
+        END IF
+    NEXT
 
     'the lamps: those which stand alone, and those of copies as long as there is room
     lamps = phLooseLamps
@@ -321,6 +332,37 @@ SUB phBuild
     phActing = phActors
     phSceneSerial = phSceneSerial + 1
     phUpload = -1
+    $CHECKING:ON
+END SUB
+
+'Makes the branches of the characters phOrderOf(a) to phOrderOf(b) below a node: half of them on each side, by where they
+'are, so a ray which goes by them all is soon done with them.
+SUB phBranch (a AS LONG, b AS LONG, node AS LONG, sp AS LONG)
+    DIM AS LONG i, k, half, below
+    DIM AS SINGLE lx, ly, hx, hy
+    $CHECKING:OFF
+    phMoves(node) = -1
+    IF a = b THEN
+        i = phOrderOf(a)
+        phNode(node).first = phActor(i).firstThing: phNode(node).count = phActor(i).things
+        phStack(sp) = node: sp = sp + 1
+        EXIT SUB
+    END IF
+    lx = 1E30: ly = 1E30: hx = -1E30: hy = -1E30
+    FOR i = a TO b
+        k = phOrderOf(i): lx = _MIN(lx, phActor(k).x): hx = _MAX(hx, phActor(k).x): ly = _MIN(ly, phActor(k).y): hy = _MAX(hy, phActor(k).y)
+    NEXT
+    FOR i = a TO b - 1
+        FOR k = i + 1 TO b
+            IF hx - lx > hy - ly THEN half = phActor(phOrderOf(k)).x < phActor(phOrderOf(i)).x ELSE half = phActor(phOrderOf(k)).y < phActor(phOrderOf(i)).y
+            IF half THEN SWAP phOrderOf(i), phOrderOf(k)
+        NEXT
+    NEXT
+    half = (a + b) \ 2: below = phNodes: phNodes = phNodes + 2
+    phNode(node).first = below: phNode(node).count = 0
+    phDeep(below) = phDeep(node) + 1: phDeep(below + 1) = phDeep(node) + 1
+    phBranch a, half, below, sp
+    phBranch half + 1, b, below + 1, sp
     $CHECKING:ON
 END SUB
 
@@ -859,6 +901,7 @@ SUB phDraw STATIC
     clock = TIMER(.001): dt = clock - last: last = clock
     IF dt < 0 OR dt > .25 THEN dt = .02
     seconds = seconds + dt: IF seconds > 3600 THEN seconds = seconds - 3600
+    phSeconds = seconds
     frame = (frame + 1) AND &HFFFFF
 
     '--- the weather, as TorquePhoton's WeatherState has it (Copyright (c) 2026 Matthew A Motsinger) ---
@@ -993,7 +1036,7 @@ SUB phDraw STATIC
     key$ = _MK$(SINGLE, ph.hour) + _MK$(SINGLE, ph.season) + _MK$(SINGLE, current) + _MK$(SINGLE, INT(ph.snowLying * 200)) + _MK$(SINGLE, INT(wet * 100)) + _MK$(SINGLE, ph.flash) + _MK$(SINGLE, ph.latitude) + _MK$(SINGLE, ph.haze) + _MK$(SINGLE, ph.cloudCover) + MKL$(ph.clouds) + MKL$(ph.bounces)
     still = (camera$ = oldCamera$): changed = (key$ <> oldKey$) OR serial <> phSceneSerial
     IF ph.mode <> oldMode THEN changed = -1: cap = 0: ph.gathered = 0
-    IF still = 0 OR changed OR moving THEN ph.gathered = 0
+    IF still = 0 OR changed OR moving < 0 THEN ph.gathered = 0
     IF ph.mode = PH_PT THEN
         cap = 1E6
         IF changed THEN cap = 24
@@ -1005,9 +1048,10 @@ SUB phDraw STATIC
         IF serial <> phSceneSerial THEN cap = 4
     END IF
     other = serial <> phSceneSerial 'then each place has to be looked for, as if the camera had moved
-    IF moving THEN cap = _MIN(cap, 16)
+    IF moving < 0 THEN cap = _MIN(cap, 16) 'above 0 only birds and the like do
     $IF PH_LAND = DEFINED THEN
         IF phLandMoving THEN cap = _MIN(cap, 32): ph.gathered = 0
+        IF phMarksUsed THEN cap = _MIN(cap, 24): phMarksUsed = 0
         IF phLandEdited THEN cap = _MIN(cap, 6): ph.gathered = 0: phLandEdited = 0: other = -1
     $END IF
     'after a leap in time the old light is worth nothing
@@ -1093,7 +1137,8 @@ SUB phDraw STATIC
         _glBindTexture _GL_TEXTURE_BUFFER, tbo(i)
     NEXT
     ph1i "nodeTex", 12: ph1i "thingTex", 13: ph1i "matTex", 14: ph1i "beforeTex", 15
-    ph1i "sceneMoves", -moving
+    IF moving > 0 THEN i = 2 ELSE i = -moving
+    ph1i "sceneMoves", i
     ph2f "passSize", tw, th
     ph1i "cloudsOn", -ph.clouds
     ph4f "nightColor", 0, 0, 0, 0

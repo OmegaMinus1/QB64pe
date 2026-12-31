@@ -10,6 +10,14 @@ FUNCTION phModel& (file AS STRING)
     phModel& = m
 END FUNCTION
 
+'The same with a file which the program has in itself, as _EMBEDDED$ gives it. kind is what its name would end with: "glb".
+FUNCTION phModelFrom& (file AS STRING, kind AS STRING)
+    DIM m AS LONG
+    m = pmLoadFrom&(_OFFSET(file), LEN(file), kind + CHR$(0))
+    IF m = 0 THEN phError$ = "Can't read the " + kind + " in this program: " + pmError$
+    phModelFrom& = m
+END FUNCTION
+
 'Its moves: how many there are, their names and seconds. The first is 0.
 FUNCTION phClips& (model AS LONG)
     phClips& = pmCount&(model, 5)
@@ -22,8 +30,8 @@ FUNCTION phClipLength (model AS LONG, clip AS LONG)
 END FUNCTION
 
 'The size which makes a model that many metres tall. Sizes in files can't always be trusted.
-FUNCTION phSizeFor (model AS LONG, tall AS SINGLE)
-    IF pmTall!(model) > 0 THEN phSizeFor = tall / pmTall!(model) ELSE phSizeFor = 1
+FUNCTION phSizeFor (model AS LONG, metres AS SINGLE)
+    IF pmTall!(model) > 0 THEN phSizeFor = metres / pmTall!(model) ELSE phSizeFor = 1
 END FUNCTION
 
 'Puts a model into the scene, where it stands still.
@@ -36,7 +44,7 @@ FUNCTION phCharacter& (model AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, tur
     DIM none AS phActorType, a AS LONG
     phCharacter& = -1
     IF pmCount&(model, 1) = 0 THEN EXIT FUNCTION
-    IF phActors > 15 THEN phError$ = "Too many characters": EXIT FUNCTION
+    IF phActors > UBOUND(phActor) THEN phError$ = "Too many characters": EXIT FUNCTION
     a = phActors
     phActor(a) = none
     phActor(a).model = model: phActor(a).size = size
@@ -69,15 +77,99 @@ SUB phMixIn (actor AS LONG, clip AS LONG, seconds AS SINGLE, share AS SINGLE)
     phActor(actor).clip2 = clip: phActor(actor).seconds2 = seconds: phActor(actor).mix = _CLAMP(share, 0, 1)
 END SUB
 
+'=== Things which move as a whole ================================================
+'
+'An object made with phObject& can stand still, with phPut, or move, with phMover&. A cart is five of them: its body and
+'four wheels, which phMoveOn fixes to it. All of them together cost the graphics card no more than a character.
+
+'Puts an object into the scene, which phMoveTo and phMoveOn can move without a new phBuild. It can't have balls in it.
+FUNCTION phMover& (object AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, size AS SINGLE)
+    DIM none AS phActorType
+    DIM AS LONG a, i, n, first
+    phMover& = -1
+    IF object < 0 OR object >= phObjects THEN phError$ = "phMover& without an object": EXIT FUNCTION
+    first = phKit(object).firstThing: n = phKit(object).things
+    FOR i = first TO first + n - 1
+        IF CLNG(phObThing(i).kind) AND 1 THEN phError$ = "phMover& can't move balls": EXIT FUNCTION
+    NEXT
+    a = phActors - 1: i = 0
+    IF a >= 0 AND phRigidNew = 0 THEN i = phActor(a).rigid
+    IF i = 0 THEN 'the first of a group, which counts as one character
+        IF phActors > UBOUND(phActor) THEN phError$ = "Too many characters": EXIT FUNCTION
+        a = phActors
+        phActor(a) = none
+        phRigidModel(phRigidGroups) = pmRigid&(phRigidModel(phRigidGroups))
+        phActor(a).model = phRigidModel(phRigidGroups): phActor(a).rigid = phRigids + 1
+        phActor(a).firstCorner = phCorners: phActor(a).firstInfluence = phInfluences: phActor(a).firstBone = phBones
+        phActor(a).x = x: phActor(a).y = y
+        phRigidGroups = phRigidGroups + 1: phRigidNew = 0
+        phActors = phActors + 1
+    END IF
+    IF phRigids * 12 + 11 > UBOUND(phRigidRow) THEN REDIM _PRESERVE phRigidRow(phRigids * 24 + 11) AS SINGLE
+    phMoveTo phRigids, x, y, z, turned, 0, 0, size
+    IF phThings + n > UBOUND(phThing) THEN REDIM _PRESERVE phThing((phThings + n) * 2) AS phThingType
+    pmRigidAdd phActor(a).model, _OFFSET(phObThing(first)), n, _OFFSET(phRigidRow(phRigids * 12)), _OFFSET(phThing(phThings)), phActor(a).firstCorner, a
+    phThings = phThings + n
+    phCorners = phCorners + n * 3: phInfluences = phInfluences + 1: phBones = phBones + 1
+    phMover& = phRigids
+    phRigids = phRigids + 1
+END FUNCTION
+
+'The next ones get boxes of their own to be found by. For what is always far from the others, like birds.
+SUB phMoversApart
+    phRigidNew = -1
+END SUB
+
+'Moves one: where it is, how it's turned, how far its front is up and its right side down in degrees, and its size.
+SUB phMoveTo (mover AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, pitch AS SINGLE, roll AS SINGLE, size AS SINGLE)
+    DIM nothing AS _OFFSET
+    IF mover < 0 THEN EXIT SUB
+    $CHECKING:OFF
+    IF pmStand&(_OFFSET(phRigidRow(mover * 12)), nothing, x, y, z, turned, pitch, roll, size) THEN phMoverHeard mover
+    $CHECKING:ON
+END SUB
+
+'The same, but where it is on another one, as if that stood at 0, 0, 0. Call it after that one was moved.
+SUB phMoveOn (mover AS LONG, onto AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, pitch AS SINGLE, roll AS SINGLE, size AS SINGLE)
+    IF mover < 0 OR onto < 0 THEN EXIT SUB
+    $CHECKING:OFF
+    IF pmStand&(_OFFSET(phRigidRow(mover * 12)), _OFFSET(phRigidRow(onto * 12)), x, y, z, turned, pitch, roll, size) THEN phMoverHeard mover
+    $CHECKING:ON
+END SUB
+
+'What moves near the camera changes the light there, so the picture may gather less of it. What is far or small doesn't.
+SUB phMoverHeard (mover AS LONG)
+    $CHECKING:OFF
+    IF phQuiet OR (phRigidRow(mover * 12 + 3) - ph.x) ^ 2 + (phRigidRow(mover * 12 + 7) - ph.y) ^ 2 > 2500 THEN phRigidQuiet = phRigidQuiet + 1 ELSE phRigidLoud = phRigidLoud + 1
+    $CHECKING:ON
+END SUB
+
+'Takes all characters and movers out of the scene, to put others in. What stands still remains.
+SUB phActorsNone
+    DIM AS LONG i, k
+    DO WHILE phUpload: _DELAY .001: LOOP
+    $CHECKING:OFF
+    phActing = 0: phActors = 0: phCorners = 0: phInfluences = 0: phBones = 0
+    phRigids = 0: phRigidGroups = 0: phRigidNew = 0
+    FOR i = 0 TO phThings - 1
+        IF phThing(i).kind < 4 THEN phThing(k) = phThing(i): k = k + 1
+    NEXT
+    phThings = k
+    $CHECKING:ON
+END SUB
+
 SUB phAddModel (model AS LONG, actor AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, size AS SINGLE)
     DIM AS LONG i, first, n, m
     n = pmCount&(model, 1)
     IF n = 0 THEN EXIT SUB
-    first = phMats
-    FOR i = 0 TO pmCount&(model, 4) - 1
-        m = phMaterial&(pmMaterial!(model, i, 0), pmMaterial!(model, i, 1), pmMaterial!(model, i, 2), pmMaterial!(model, i, 3), pmMaterial!(model, i, 4))
-        phGlow m, pmMaterial!(model, i, 5), pmMaterial!(model, i, 6), pmMaterial!(model, i, 7)
-    NEXT
+    first = phModelMat(model AND 255) - 1
+    IF first < 0 THEN 'once for all which look like it
+        first = phMats: phModelMat(model AND 255) = first + 1
+        FOR i = 0 TO pmCount&(model, 4) - 1
+            m = phMaterial&(pmMaterial!(model, i, 0), pmMaterial!(model, i, 1), pmMaterial!(model, i, 2), pmMaterial!(model, i, 3), pmMaterial!(model, i, 4))
+            phGlow m, pmMaterial!(model, i, 5), pmMaterial!(model, i, 6), pmMaterial!(model, i, 7)
+        NEXT
+    END IF
     IF LEN(phError$) THEN EXIT SUB
     IF phThings + n > UBOUND(phThing) THEN REDIM _PRESERVE phThing((phThings + n) * 2) AS phThingType
     pmThings model, _OFFSET(phThing(phThings)), first, phCorners, actor, -1, 0, x, y, z, turned, size
@@ -86,12 +178,12 @@ END SUB
 
 '=== Drawing ====================================================================
 
-'Moves all characters: their bones, then their corners, their triangles and the boxes around them. With compute shaders
+'Moves all characters and movers: their bones, then their corners, their triangles and the boxes around them. With compute shaders
 'the graphics card does all but the bones; without (as on macOS) the processor does.
 SUB phMoveActors (nodeBuffer AS _UNSIGNED LONG, thingBuffer AS _UNSIGNED LONG, beforeBuffer AS _UNSIGNED LONG, moving AS LONG) STATIC
     DIM AS LONG serial, i, k, again, wasCompute, wasHardware, canCompute, started, passes, n, boneCount, thingCount
     DIM AS _UNSIGNED LONG pSkin, pFillIn, pRefit, buf(5)
-    DIM AS STRING state, lastState
+    DIM AS STRING state, lastState, quiet, lastQuiet, one
     DIM nothing AS _OFFSET
     IF phActing = 0 THEN serial = phSceneSerial: lastState = "": again = 0: EXIT SUB
 
@@ -106,10 +198,12 @@ SUB phMoveActors (nodeBuffer AS _UNSIGNED LONG, thingBuffer AS _UNSIGNED LONG, b
     END IF
     IF canCompute = 0 THEN ph.compute = ph.hardware 'Metal can do it, too
 
-    state = MKL$(ph.compute) + MKL$(ph.dualQuat)
+    state = MKL$(ph.compute) + MKL$(ph.dualQuat) + MKL$(phRigidLoud): quiet = MKL$(phRigidQuiet)
     FOR i = 0 TO phActing - 1
-        state = state + _MK$(SINGLE, phActor(i).x) + _MK$(SINGLE, phActor(i).y) + _MK$(SINGLE, phActor(i).z) + _MK$(SINGLE, phActor(i).turned) + _MK$(SINGLE, phActor(i).size)
-        state = state + MKL$(phActor(i).clip) + _MK$(SINGLE, phActor(i).seconds) + MKL$(phActor(i).clip2) + _MK$(SINGLE, phActor(i).seconds2) + _MK$(SINGLE, phActor(i).mix)
+        IF phActor(i).rigid THEN _CONTINUE
+        one = _MK$(SINGLE, phActor(i).x) + _MK$(SINGLE, phActor(i).y) + _MK$(SINGLE, phActor(i).z) + _MK$(SINGLE, phActor(i).turned) + _MK$(SINGLE, phActor(i).size) + _MK$(SINGLE, phActor(i).lean)
+        one = one + MKL$(phActor(i).clip) + _MK$(SINGLE, phActor(i).seconds) + MKL$(phActor(i).clip2) + _MK$(SINGLE, phActor(i).seconds2) + _MK$(SINGLE, phActor(i).mix)
+        IF (phActor(i).x - ph.x) ^ 2 + (phActor(i).y - ph.y) ^ 2 > 2500 THEN quiet = quiet + one ELSE state = state + one 'see phMoverHeard
     NEXT
     passes = 1
     IF serial <> phSceneSerial OR wasCompute <> ph.compute OR wasHardware <> ph.hardware THEN
@@ -137,17 +231,16 @@ SUB phMoveActors (nodeBuffer AS _UNSIGNED LONG, thingBuffer AS _UNSIGNED LONG, b
         serial = phSceneSerial: wasCompute = ph.compute: wasHardware = ph.hardware: lastState = ""
     END IF
 
-    IF state = lastState THEN
-        IF again = 0 THEN EXIT SUB
-        again = 0 'one more time, so "where it was" is where it is
-    ELSE
-        again = -1
-    END IF
-    moving = -1
-    lastState = state
+    n = 0: IF quiet <> lastQuiet THEN n = 1
+    IF state <> lastState THEN n = -1
+    IF n = 0 AND again = 0 THEN EXIT SUB
+    moving = 1: IF n < 0 OR again < 0 THEN moving = -1
+    again = n 'then one more time, so "where it was" is where it is
+    lastState = state: lastQuiet = quiet
 
     FOR i = 0 TO phActing - 1
-        pmPose phActor(i).model, phActor(i).clip, phActor(i).seconds, phActor(i).clip2, phActor(i).seconds2, phActor(i).mix, ph.dualQuat, phActor(i).x, phActor(i).y, phActor(i).z, phActor(i).turned, phActor(i).size, _OFFSET(phBoneRows(phActor(i).firstBone * 12))
+        IF phActor(i).rigid THEN pmRigidBones _OFFSET(phRigidRow((phActor(i).rigid - 1) * 12)), pmCount&(phActor(i).model, 2), ph.dualQuat, _OFFSET(phBoneRows(phActor(i).firstBone * 12)): _CONTINUE
+        pmPose phActor(i).model, phActor(i).clip, phActor(i).seconds, phActor(i).clip2, phActor(i).seconds2, phActor(i).mix, ph.dualQuat, phActor(i).x, phActor(i).y, phActor(i).z, phActor(i).turned, phActor(i).size, phActor(i).lean, _OFFSET(phBoneRows(phActor(i).firstBone * 12))
     NEXT
 
     IF ph.hardware THEN phmMove _OFFSET(phBoneRows()), boneCount, ph.dualQuat, passes: EXIT SUB

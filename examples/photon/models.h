@@ -434,26 +434,15 @@ inline void skin(const Corner *in, int32_t n, const Influence *inf, const float 
 //=== What models.bm calls =========================================================
 // Addresses come as whole numbers, as _OFFSET is one
 
-// Reads a file and returns the model's number, 0 if it can't
-inline int32_t pmLoad(const char *file) {
-    using namespace photon;
-    auto m = std::make_unique<Model>();
-    m->importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_PRESERVE_PIVOTS, false);
-    m->importer.SetPropertyInteger(AI_CONFIG_PP_SBP_REMOVE, aiPrimitiveType_POINT | aiPrimitiveType_LINE);
-    m->scene = m->importer.ReadFile(file, aiProcess_Triangulate | aiProcess_JoinIdenticalVertices | aiProcess_GenSmoothNormals |
-                                              aiProcess_SortByPType | aiProcess_LimitBoneWeights | aiProcess_FindInvalidData);
+namespace photon {
+// Makes a model of what the importer has read, and returns its number, or 0
+inline int32_t finish(std::unique_ptr<Model> m, const std::string &folder, const std::string &kind) {
     if (!m->scene || !m->scene->mRootNode || !m->scene->HasMeshes()) {
         error() = m->importer.GetErrorString();
         if (error().empty())
             error() = "no triangles in it";
         return 0;
     }
-    std::string name = file, folder, kind;
-    size_t slash = name.find_last_of("/\\");
-    if (slash != std::string::npos)
-        folder = name.substr(0, slash + 1);
-    kind = name.substr(name.find_last_of('.') + 1);
-    std::transform(kind.begin(), kind.end(), kind.begin(), [](unsigned char c) { return (char)std::tolower(c); });
     m->zUp = kind == "stl" || kind == "ply" || kind == "3ds"; // these come from programs with z up
     if (kind == "fbx") {
         double cm = 1;
@@ -486,6 +475,35 @@ inline int32_t pmLoad(const char *file) {
     m->low = lo, m->tall = hi - lo;
     models().push_back(std::move(m));
     return (int32_t)models().size();
+}
+
+inline std::unique_ptr<Model> begin() {
+    auto m = std::make_unique<Model>();
+    m->importer.SetPropertyBool(AI_CONFIG_IMPORT_FBX_PRESERVE_PIVOTS, false);
+    m->importer.SetPropertyInteger(AI_CONFIG_PP_SBP_REMOVE, aiPrimitiveType_POINT | aiPrimitiveType_LINE);
+    return m;
+}
+const unsigned HOW_TO_READ = aiProcess_Triangulate | aiProcess_JoinIdenticalVertices | aiProcess_GenSmoothNormals | aiProcess_SortByPType |
+                             aiProcess_LimitBoneWeights | aiProcess_FindInvalidData;
+} // namespace photon
+
+// Reads a file and returns the model's number, 0 if it can't
+inline int32_t pmLoad(const char *file) {
+    auto m = photon::begin();
+    m->scene = m->importer.ReadFile(file, photon::HOW_TO_READ);
+    std::string name = file, folder, kind;
+    size_t slash = name.find_last_of("/\\");
+    if (slash != std::string::npos)
+        folder = name.substr(0, slash + 1);
+    kind = name.substr(name.find_last_of('.') + 1);
+    std::transform(kind.begin(), kind.end(), kind.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    return photon::finish(std::move(m), folder, kind);
+}
+// The same with a file which the program has in itself. kind is what its name would end with
+inline int32_t pmLoadFrom(uintptr_t data, int32_t size, const char *kind) {
+    auto m = photon::begin();
+    m->scene = m->importer.ReadFileFromMemory((const void *)data, (size_t)size, photon::HOW_TO_READ, kind);
+    return photon::finish(std::move(m), "", kind);
 }
 
 inline const char *pmError() { return photon::error().c_str(); }
@@ -528,9 +546,100 @@ inline float pmMaterial(int32_t id, int32_t material, int32_t which) {
 }
 
 inline void pmPose(int32_t id, int32_t clip, double seconds, int32_t clip2, double seconds2, float mix, int32_t dual, float x, float y, float z,
-                   float turned, float size, uintptr_t bones) {
-    if (photon::Model *m = photon::get(id))
-        photon::pose(*m, clip, seconds, clip2, seconds2, mix, dual != 0, photon::standing(*m, x, y, z, turned, size), (float *)bones);
+                   float turned, float size, float lean, uintptr_t bones) {
+    if (photon::Model *m = photon::get(id)) {
+        aiMatrix4x4 stand = photon::standing(*m, x, y, z, turned, size);
+        if (lean != 0) { // around its middle
+            const float a = lean * .0174532925f, c = std::cos(a), s = std::sin(a), up = (m->low + m->tall / 2) / m->unit;
+            stand = stand * (m->zUp ? aiMatrix4x4(1, 0, 0, 0, 0, c, -s, s * up, 0, s, c, up - c * up, 0, 0, 0, 1)
+                                    : aiMatrix4x4(1, 0, 0, 0, 0, c, s, up - c * up, 0, -s, c, s * up, 0, 0, 0, 1));
+        }
+        photon::pose(*m, clip, seconds, clip2, seconds2, mix, dual != 0, stand, (float *)bones);
+    }
+}
+
+//--- Things which move as a whole ---
+// A model of them has a bone for each, and the program says how the bones stand: phMoveTo in models.bm.
+
+// An empty one. id: one which isn't needed any more, or 0
+inline int32_t pmRigid(int32_t id) {
+    using namespace photon;
+    if (!get(id)) {
+        models().push_back(std::make_unique<Model>());
+        id = (int32_t)models().size();
+    }
+    Model &m = *get(id);
+    m.corners.clear(), m.influences.clear(), m.triangles.clear(), m.bones.clear();
+    return id;
+}
+
+// Three rows of four: where one is, how it's turned, and its size. on: the rows of what it's fixed to, or 0.
+// turned as ph.yaw is, pitch with its front up, roll with its right side down. Not 0 if that's new.
+inline int32_t pmStand(uintptr_t row, uintptr_t on, float x, float y, float z, float turned, float pitch, float roll, float size) {
+    const float deg = .0174532925f, s = std::sin(turned * deg), c = std::cos(turned * deg), sp = std::sin(pitch * deg), cp = std::cos(pitch * deg),
+                sr = std::sin(roll * deg), cr = std::cos(roll * deg);
+    float m[12] = {(c * cr + s * sp * sr) * size, s * cp * size,  (c * sr - s * sp * cr) * size,  x,
+                   (c * sp * sr - s * cr) * size, c * cp * size,  (-s * sr - c * sp * cr) * size, y,
+                   -cp * sr * size,               sp * size,      cp * cr * size,                 z};
+    if (on) {
+        const float *o = (const float *)on;
+        float n[12];
+        for (int i = 0; i < 3; i++)
+            for (int k = 0; k < 4; k++)
+                n[i * 4 + k] = o[i * 4] * m[k] + o[i * 4 + 1] * m[4 + k] + o[i * 4 + 2] * m[8 + k] + (k == 3 ? o[i * 4 + 3] : 0);
+        std::memcpy(m, n, 48);
+    }
+    if (std::memcmp(m, (void *)row, 48) == 0)
+        return 0;
+    std::memcpy((void *)row, m, 48);
+    return -1;
+}
+
+// Adds an object's triangles (as in phThing) as one more thing, and writes them into phThing, too, where they stand now
+inline void pmRigidAdd(int32_t id, uintptr_t from, int32_t n, uintptr_t row, uintptr_t to, int32_t firstCorner, int32_t actor) {
+    using namespace photon;
+    Model *m = get(id);
+    if (!m)
+        return;
+    const float *w = (const float *)row;
+    const auto put = [&](const float *p, float *o, bool way) {
+        for (int k = 0; k < 3; k++, w += 4)
+            o[k] = w[0] * p[0] + w[1] * p[1] + w[2] * p[2] + (way ? 0 : w[3]);
+        w -= 12;
+    };
+    const uint32_t bone = (uint32_t)m->bones.size();
+    m->bones.push_back({0, aiMatrix4x4()});
+    m->influences.push_back({bone, 1});
+    for (int32_t i = 0; i < n; i++) {
+        const Thing &f = ((const Thing *)from)[i];
+        Thing &t = ((Thing *)to)[i];
+        t = f;
+        put(f.a, t.a, false), put(f.b, t.b, true), put(f.c, t.c, true);
+        const aiVector3D flat = (aiVector3D(f.b[0], f.b[1], f.b[2]) ^ aiVector3D(f.c[0], f.c[1], f.c[2])).NormalizeSafe();
+        for (int k = 0; k < 3; k++) {
+            Corner c;
+            for (int j = 0; j < 3; j++) {
+                c.pos[j] = f.a[j] + (k == 1 ? f.b[j] : k == 2 ? f.c[j] : 0);
+                c.normal[j] = f.smooth > 0 ? f.n[k][j] : flat[j];
+            }
+            c.first = bone, c.count = 1;
+            t.n[k][0] = (float)(firstCorner + (int32_t)m->corners.size()), t.n[k][1] = (float)actor, t.n[k][2] = 0;
+            m->corners.push_back(c);
+        }
+        t.smooth = 1, t.kind = 4;
+        m->triangles.push_back({{0, 0, 0}, (int32_t)f.mat});
+    }
+}
+
+// Their rows as bones, as skin.glsl wants them
+inline void pmRigidBones(uintptr_t rows, int32_t n, int32_t dual, uintptr_t bones) {
+    const float *r = (const float *)rows;
+    float *out = (float *)bones;
+    if (!dual)
+        std::memcpy(out, r, n * 48ul);
+    else
+        for (int32_t i = 0; i < n; i++, r += 12, out += 12)
+            photon::toDualQuat(aiMatrix4x4(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], 0, 0, 0, 1), out);
 }
 
 inline void pmSkin(int32_t id, uintptr_t bones, int32_t dual, uintptr_t out) {

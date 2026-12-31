@@ -22,6 +22,9 @@ const int LAND_TOPS = 1114112;      // the highest place in squares of 2, 4, 8 .
 const int LAND_FARTOPS = 1201493;
 const int LAND_COVER = 1206954;     // 512 a side, on every second near point: snow, snow in the open, wetness, leaves
 const int LAND_FARCOVER = 1469098;  // on every far point
+const int LAND_RINGS = 1534634;     // 8 rings on the water: x, y, when it began, how strong
+const int LAND_MARKS = 1534642;     // 64 x 64 squares of a metre: where the marks begin which reach into it, and how many
+const int LAND_MARK = 1538738;      // 2 each: middle, way; half as wide, half as long, how much is left, shape + 4 kind + pattern
 
 struct LandHit { int what; float s; };       // 0 nothing, 1 ground, 2 water; how far
 
@@ -305,6 +308,89 @@ vec3 landRipples(vec2 p, float dist)
    return normalize(vec3(n, 1.0));
 }
 
+// The rings where a fish came out or went in. This loop and the one in landMarks have a fixed length: with one which isn't
+// known beforehand, NVIDIA's compiler makes the whole shader a third slower
+void landRings(vec2 p, inout vec3 N)
+{
+   vec2 n = vec2(0.0);
+   for (int i = 0; i < 8; i++)
+   {
+      vec4 ring = texelFetch(landTex, LAND_RINGS + i);
+      float age = phTime - ring.z;
+      ring.w *= step(0.0, age) * step(age, 2.6);
+      vec2 to = p - ring.xy;
+      float r = length(to), wide = 0.15 + age * 0.9;
+      n += to / max(r, 0.01) * sin((r - wide) * 22.0) * smoothstep(0.45, 0.0, abs(r - wide)) * (1.0 - age / 2.6) * 0.9 * ring.w;
+   }
+   N = normalize(vec3(N.xy / N.z + n, 1.0));
+}
+
+//--- Footprints and ruts --------------------------------------------------------
+// How far the ground is pushed in (-1) or up at uv, where a mark's edges are at -1 and 1. The three shapes are those of
+// the BASV World Builder's FOOT.BI: a shoe, a tyre, and a robot's foot
+float landSole(vec2 uv)
+{
+   float x = uv.x + 0.1 * (uv.y - 0.2), y = clamp(uv.y, -0.62, 0.55), k = (y + 0.12) / 0.22;
+   float r = 0.66 + 0.26 * smoothstep(-0.2, 0.35, y) - 0.06 * exp(-k * k);                 // heel, arch, ball
+   float d = length(vec2(x, (uv.y - y) * 2.2) / vec2(r, 0.95));
+   float h = smoothstep(0.45, 1.0, d) - 1.0 + 0.4 * smoothstep(0.85, 1.05, d) * (1.0 - smoothstep(1.05, 1.45, d));
+   return h + 0.06 * (1.0 - smoothstep(0.25, 0.5, d)) * (0.5 + 0.5 * sin(uv.y * 22.0));
+}
+float landRut(vec2 uv, float along)
+{
+   float a = abs(uv.x);
+   float h = smoothstep(0.75, 1.0, a) - 1.0 + 0.45 * smoothstep(0.95, 1.1, a) * (1.0 - smoothstep(1.1, 1.45, a));
+   return h + 0.08 * (1.0 - smoothstep(0.6, 0.85, a)) * (0.5 + 0.5 * sin((along + a * 0.06) * 52.0));
+}
+float landPad(vec2 uv)
+{
+   vec2 a = abs(uv) - vec2(0.55, 0.65);
+   float d = (length(max(a, 0.0)) + min(max(a.x, a.y), 0.0) + 0.6) / 0.9;
+   float h = smoothstep(0.55, 1.0, d) - 1.0 + 0.4 * smoothstep(0.85, 1.05, d) * (1.0 - smoothstep(1.05, 1.5, d));
+   float inner = 1.0 - smoothstep(0.45, 0.6, d);
+   return h + inner * (0.16 * smoothstep(0.2, 0.75, sin(uv.y * 10.0 + 1.5)) + 0.12 * (1.0 - smoothstep(0.03, 0.08, abs(uv.y + 0.4))));
+}
+float landMarkAt(vec2 at, vec4 size, int shape)
+{
+   vec2 uv = at / size.xy;
+   return shape == 0 ? landSole(uv) : shape == 1 ? landRut(uv, at.y + fract(size.w) * 0.120831) : landPad(uv);
+}
+
+// Presses them into the ground at p: its normal and its colour (as on the screen)
+void landMarks(vec2 p, float pixelWide, inout vec3 N, inout vec3 c)
+{
+   ivec2 square = ivec2(floor(p)) & 63;
+   vec4 head = texelFetch(landTex, LAND_MARKS + square.y * 64 + square.x);
+   int first = int(head.x), many = int(head.y);
+   vec2 slope = vec2(0.0);
+   vec3 tint = vec3(1.0);
+   float deepest = 0.0, fine = 1.0 - smoothstep(0.012, 0.05, pixelWide);
+   for (int j = 0; j < 24; j++)
+   {
+      if (j >= many)
+         break;
+      int i = first + j;
+      vec4 a = texelFetch(landTex, LAND_MARK + i * 2), b = texelFetch(landTex, LAND_MARK + i * 2 + 1);
+      int code = int(b.w), shape = code & 3, kind = code >> 2;
+      vec2 to = p - a.xy, right = vec2(a.w, -a.z), at = vec2(dot(to, right), dot(to, a.zw));
+      if (abs(at.x) > abs(b.x) * 1.6 || abs(at.y) > b.y * (shape == 1 ? 1.0 : 1.6))
+         continue;
+      float deep = (kind == 2 ? 0.045 : kind == 1 ? 0.016 : 0.006) * (shape == 1 ? 1.6 : 1.0) * b.z;
+      float h = landMarkAt(at, b, shape), e = max(0.004, pixelWide * 0.5);
+      if (abs(h) * deep <= deepest)
+         continue;                                            // where two are, the deeper one is seen
+      deepest = abs(h) * deep;
+      vec2 up = (vec2(landMarkAt(at + vec2(e, 0.0), b, shape), landMarkAt(at + vec2(0.0, e), b, shape)) - h) * deep / e;
+      slope = (right * up.x + a.zw * up.y) * fine;
+      tint = mix(vec3(1.0), kind == 2 ? vec3(0.80, 0.86, 0.97) : kind == 1 ? vec3(0.62, 0.60, 0.58) : vec3(0.88, 0.86, 0.84), clamp(-h, 0.0, 1.0) * b.z);
+   }
+   if (deepest > 0.0)
+   {
+      N = normalize(vec3(N.xy / max(N.z, 0.2) - slope, 1.0));
+      c *= tint;
+   }
+}
+
 // Fills in what a ray found at distance t: where, the normals, the colour (as on the screen) and how rough it is
 void landSurface(vec3 o, vec3 d, float t, int what, bool first, out vec3 P, out vec3 N, out vec3 Ng, out vec3 c, out float rough)
 {
@@ -330,6 +416,8 @@ void landSurface(vec3 o, vec3 d, float t, int what, bool first, out vec3 P, out 
 #endif
       Ng = vec3(0.0, 0.0, 1.0);
       N = landRipples(P.xy, t);
+      if (first && t < 150.0)
+         landRings(P.xy, N);
       vec3 bed = landColor(P.xy, ground, 1.0, false, grass) * (1.0 - laid.x) + paint;
       vec3 deep = vec3(0.012, 0.035, 0.038);
       c = bed * 0.7 * exp(-depth * vec3(1.5, 0.75, 0.8)) + deep * (1.0 - exp(-depth * 0.8));
@@ -413,5 +501,7 @@ void landSurface(vec3 o, vec3 d, float t, int what, bool first, out vec3 P, out 
       rough = mix(rough, 0.55, snow);
       N = normalize(mix(N, Ng, snow * 0.5));
    }
+   if (first && t < 90.0 && !far)
+      landMarks(P.xy, pixelWide, N, c);
    if (dot(N, d) > 0.0) N = Ng;
 }

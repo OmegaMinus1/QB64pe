@@ -32,14 +32,17 @@ These are new, but follow how TorquePhoton does it or use its numbers.
 | Hills, plateaus, lakes, roads, rivers and paint in `terrain.bm`, and the ground's colors in `land.glsl` | BASV's World Builder: `SCULPT.BI`, `TERRAIN.BI`, `PAINT.BI`, `WORLDSCENE.BI` |
 | The seasons, snow, wetness and puddles in `terrain.bm` and `land.glsl` | World Builder's `SEASON.BI` and `WET.BI`, TorquePhoton's `weatherMaterial.hlsl`, `snowRoof.hlsl` and `snowCover.hlsl` |
 | How the editor `5_terrain.bas` works, and its worlds in `worlds.bm` | World Builder's `SCULPT.BI`, `PAINT.BI`, `STAMP.BI` and `SCATTER.BI` |
+| How robots, carts, doors, keys, lifts, birds and fish behave in `life.bm` | World Builder's `ENEMY.BI`, `VEHICLE.BI`, `MOVER.BI`, `PICKUP.BI`, `DANGER.BI`, `WALK.BI` and `LIFE.BI` |
+| How the cart, the door, the key and the lift look in `life.bm` | World Builder's `make-cart.py` and `make-assets.py` |
+| Footprints and wheel marks in `terrain.bm`, and their shapes in `land.glsl` | World Builder's `FOOT.BI` |
 
-All of BASV's World Builder was committed by Matthew A Motsinger, too.
+All of BASV's World Builder was committed by Matthew A Motsinger, too. `robot.glb` is its robot, copied as it is: its `make-robot.py` made it. It's from BASV's commit `b0f01308e`.
 
 TorquePhoton traces rays with the graphics card's ray tracing hardware through Vulkan. OpenGL has no access to that, so the search tree in `phBuild` and the way rays walk through it in `trace.glsl` were written for this library. So was `metaltrace.h`, which uses the hardware of Macs through Metal. Its shaders are the ones of this folder: `trace.glsl` is translated when the program starts, and the one for bending characters is `skin.glsl` rewritten.
 
 ## Written for this library
 
-`photon.bi`, `photon.bm`, `terrain.bi` and the rest of `terrain.bm` (the noise, the grids, how snow, water and leaves gather and go), how rays walk over the ground in `land.glsl`, `models.bi`, `models.bm`, the rest of `models.h`, `metaltrace.h`, the examples (with how one walks, swims and flies in `6_walk.bas`) and `make_walker.py` with the `walker.glb` it makes, and in `shaders/`: `fill`, `refit`, `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
+`photon.bi`, `photon.bm`, things which move in `models.bm`, `life.bi`, `terrain.bi` and the rest of `terrain.bm` (the noise, the grids, how snow, water and leaves gather and go), how rays walk over the ground in `land.glsl`, `models.bi`, `models.bm`, the rest of `models.h`, `metaltrace.h`, the examples (with how one walks, swims and flies in `6_walk.bas`) and `make_walker.py` with the `walker.glb` it makes, and in `shaders/`: `fill`, `refit`, `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
 
 Models are read with Assimp, which is not part of this folder and has [its own license](../../licenses/license_assimp.txt).
 

@@ -1,0 +1,899 @@
+'Robots, carts, doors, keys, lifts, birds and fish for Photon: include this at the very end of a program, in place of
+'terrain.bm. See life.bi and README.md.
+'
+'How they behave follows the BASV World Builder's ENEMY.BI, VEHICLE.BI, MOVER.BI, PICKUP.BI, DANGER.BI, WALK.BI and
+'LIFE.BI, and the cart, the key, the door and the lift look as its make-cart.py and make-assets.py make them (Copyright
+'(c) 2026 Omega / Matthew Adam Motsinger). Copyright (c) 2026 Matthew A Motsinger. MIT License, see SOURCES.md.
+$INCLUDEONCE
+
+'=== Beings =====================================================================
+
+'Adds one: PH_ROBOT, PH_CART, PH_DOOR, PH_KEY or PH_LIFT. Then phPutLife and phBuild show it.
+FUNCTION phAddBeing& (kind AS LONG, x AS SINGLE, y AS SINGLE, turned AS SINGLE, size AS SINGLE)
+    DIM none AS phBeingType, i AS LONG
+    IF phBeings > UBOUND(phBeing) THEN
+        REDIM _PRESERVE phBeing(phBeings * 2) AS phBeingType, phLive(phBeings * 2) AS phLiveType
+        REDIM _PRESERVE phWayX((phBeings * 2 + 1) * PH_WAY) AS SINGLE, phWayY((phBeings * 2 + 1) * PH_WAY) AS SINGLE
+    END IF
+    i = phBeings: phBeing(i) = none
+    phBeing(i).kind = kind: phBeing(i).x = x: phBeing(i).y = y: phBeing(i).turned = turned: phBeing(i).size = size
+    SELECT CASE kind
+        CASE PH_ROBOT: phBeing(i).a = 12: phBeing(i).b = 3.5: phBeing(i).c = 20
+        CASE PH_CART: phBeing(i).a = 9
+        CASE PH_KEY: phBeing(i).a = 1
+        CASE PH_LIFT: phBeing(i).a = 6: phBeing(i).b = 4: phBeing(i).c = 2
+    END SELECT
+    phBeings = phBeings + 1
+    phLifeNew = -1
+    phLifeReset i
+    phLive(i).first = -1
+    phAddBeing& = i
+END FUNCTION
+
+SUB phRemoveBeing (i AS LONG)
+    DIM AS LONG k, q
+    FOR k = i TO phBeings - 2
+        phBeing(k) = phBeing(k + 1): phLive(k) = phLive(k + 1)
+        FOR q = k * PH_WAY TO k * PH_WAY + PH_WAY - 1: phWayX(q) = phWayX(q + PH_WAY): phWayY(q) = phWayY(q + PH_WAY): NEXT
+    NEXT
+    phBeings = phBeings - 1
+    phLifeNew = -1
+END SUB
+
+'Adds a point to the end of its way.
+SUB phAddWay (i AS LONG, x AS SINGLE, y AS SINGLE)
+    IF phBeing(i).points >= PH_WAY THEN EXIT SUB
+    phWayX(i * PH_WAY + phBeing(i).points) = x: phWayY(i * PH_WAY + phBeing(i).points) = y
+    phBeing(i).points = phBeing(i).points + 1
+END SUB
+
+'Puts one back to where it begins.
+SUB phLifeReset (i AS LONG)
+    DIM none AS phLiveType, k AS LONG
+    k = phLive(i).first
+    phLive(i) = none
+    phLive(i).first = k: phLive(i).x = phBeing(i).x: phLive(i).y = phBeing(i).y: phLive(i).turned = phBeing(i).turned
+    phLive(i).z = phStandZ(phBeing(i).x, phBeing(i).y)
+    phLive(i).blend = 1: phLive(i).side = 1: phLive(i).rutAt = -1
+    phLive(i).at = 2.3 * phBeing(i).size: phLive(i).leftX = phBeing(i).x: phLive(i).leftY = phBeing(i).y
+    IF phBeing(i).kind = PH_CART AND phBeing(i).points > 0 THEN phLive(i).turned = _R2D(_ATAN2(phWayX(i * PH_WAY) - phBeing(i).x, phWayY(i * PH_WAY) - phBeing(i).y))
+END SUB
+
+'Everything begins anew: all are where they were put, and you have all hearts and no keys.
+SUB phLifeStart (you AS phYouType)
+    DIM i AS LONG
+    FOR i = 0 TO phBeings - 1: phLifeReset i: NEXT
+    you.hearts = PH_HEARTS: you.points = 0: you.keys = 0: you.drives = 0: you.rides = 0: you.safe = 1: you.side = 1
+    you.backX = you.x: you.backY = you.y: you.backYaw = ph.yaw
+    phSays$ = "": phSaysFor = 0
+END SUB
+
+FUNCTION phKeyName$ (n AS SINGLE)
+    phKeyName$ = _TRIM$(MID$("brassred  blue green", _CLAMP(CLNG(n), 1, 4) * 5 - 4, 5))
+END FUNCTION
+
+SUB phSay (what AS STRING, seconds AS SINGLE)
+    phSays$ = what: phSaysFor = seconds
+END SUB
+
+'=== Putting them into the scene ================================================
+
+'Makes what they look like. Call it once, after phClear if that's called.
+SUB phLifeKits
+    DIM AS LONG i, k, coat, tyre, hub, glass, lamp, oak, steel, stony, cap, metal(4), feather, silver
+    DIM AS SINGLE a, b, s
+    coat = phMaterial&(.80, .47, .14, .45, 0): tyre = phMaterial&(.09, .09, .09, .9, 0): hub = phMaterial&(.7, .7, .68, .35, 1)
+    glass = phMaterial&(.10, .13, .16, .06, 0): lamp = phMaterial&(.95, .92, .75, .3, 0)
+    phCartKit = phObject&
+    phBox 0, 0, .6, 1.8, 3.6, .36, 0, coat 'the chassis, the cab and the load bed's sides
+    phBox 0, .85, 1.265, 1.7, 1.2, .97, 0, coat
+    phBox -.86, -.8, .965, .08, 2, .37, 0, coat: phBox .86, -.8, .965, .08, 2, .37, 0, coat: phBox 0, -1.76, .965, 1.64, .08, .37, 0, coat
+    phBox 0, 1.46, 1.4, 1.56, .02, .5, 0, glass
+    phBox -.625, 1.815, .625, .25, .03, .15, 0, lamp: phBox .625, 1.815, .625, .25, .03, .15, 0, lamp
+    phObjectEnd
+    FOR k = 0 TO 1 'a left and a right wheel around 0, 0, 0
+        s = k * 2 - 1
+        phWheelKit(k) = phObject&
+        FOR i = 0 TO 13
+            a = i * .4487990: b = a + .4487990
+            phTriangle -.12, COS(a) * .36, SIN(a) * .36, .12, COS(a) * .36, SIN(a) * .36, .12, COS(b) * .36, SIN(b) * .36, tyre
+            phTriangle -.12, COS(a) * .36, SIN(a) * .36, .12, COS(b) * .36, SIN(b) * .36, -.12, COS(b) * .36, SIN(b) * .36, tyre
+            phTriangle -.12, 0, 0, -.12, COS(a) * .36, SIN(a) * .36, -.12, COS(b) * .36, SIN(b) * .36, tyre
+            phTriangle .12, 0, 0, .12, COS(a) * .36, SIN(a) * .36, .12, COS(b) * .36, SIN(b) * .36, tyre
+        NEXT
+        FOR i = 0 TO 2
+            a = i * 2.0943951
+            phTriangle s * .13, SIN(a) * .025, -COS(a) * .025, s * .13, COS(a) * .3 + SIN(a) * .025, SIN(a) * .3 - COS(a) * .025, s * .13, COS(a) * .3 - SIN(a) * .025, SIN(a) * .3 + COS(a) * .025, hub
+            phTriangle s * .13, SIN(a) * .025, -COS(a) * .025, s * .13, COS(a) * .3 - SIN(a) * .025, SIN(a) * .3 + COS(a) * .025, s * .13, -SIN(a) * .025, COS(a) * .025, hub
+        NEXT
+        FOR i = 0 TO 7
+            a = i * .7853982: b = a + .7853982
+            phTriangle s * .131, 0, 0, s * .131, COS(a) * .1, SIN(a) * .1, s * .131, COS(b) * .1, SIN(b) * .1, hub
+        NEXT
+        phObjectEnd
+    NEXT
+
+    'a door goes up into its gate, which stands still
+    oak = phMaterial&(.52, .35, .2, .75, 0): stony = phMaterial&(.55, .53, .49, .9, 0): cap = phMaterial&(.33, .31, .29, .85, 0)
+    metal(0) = phMaterial&(.45, .45, .45, .5, 0): metal(1) = phMaterial&(.88, .66, .24, .3, 1): metal(2) = phMaterial&(.85, .14, .1, .35, .6)
+    metal(3) = phMaterial&(.14, .34, .88, .35, .6): metal(4) = phMaterial&(.16, .62, .22, .35, .6)
+    phGateKit = phObject&
+    phBox -.8, 0, 1.95, .4, .6, 5.2, 0, stony: phBox .8, 0, 1.95, .4, .6, 5.2, 0, stony
+    phBox 0, .2, 3.4, 1.2, .16, 2.3, 0, stony: phBox 0, -.2, 3.4, 1.2, .16, 2.3, 0, stony
+    phBox 0, 0, 4.62, 2.2, .8, .16, 0, cap
+    phObjectEnd
+    FOR k = 0 TO 4
+        phDoorKit(k) = phObject&
+        phBox 0, 0, 1.1, 1.2, .12, 2.2, 0, oak
+        FOR i = -1 TO 1 STEP 2
+            phBox 0, i * .065, .45, 1.1, .02, .1, 0, cap: phBox 0, i * .065, 1.75, 1.1, .02, .1, 0, cap
+            phBox .42, i * .07, 1.05, .16, .03, .22, 0, metal(k) 'the lock, as its key
+        NEXT
+        phObjectEnd
+        phKeyKit(k) = phObject&
+        phBox -.18, 0, .24, .16, .04, .04, 0, metal(k): phBox -.18, 0, .4, .16, .04, .04, 0, metal(k)
+        phBox -.24, 0, .32, .04, .04, .12, 0, metal(k): phBox -.12, 0, .32, .04, .04, .12, 0, metal(k)
+        phBox .08, 0, .32, .36, .04, .04, 0, metal(k)
+        phBox .16, 0, .27, .04, .04, .06, 0, metal(k): phBox .235, 0, .26, .05, .04, .08, 0, metal(k)
+        phObjectEnd
+    NEXT
+    steel = phMaterial&(.55, .58, .62, .45, 1)
+    phLiftKit = phObject&
+    phBox 0, 0, .15, 3, 3, .3, 0, steel
+    phObjectEnd
+
+    feather = phMaterial&(.10, .10, .11, .9, 0): silver = phMaterial&(.66, .71, .75, .25, .5)
+    phBirdKit(0) = phObject&
+    FOR i = 0 TO 3 'long and thin, with a tail
+        a = i * 1.5707963: b = a + 1.5707963
+        phTriangle 0, .44, 0, COS(a) * .08, .08, SIN(a) * .07, COS(b) * .08, .08, SIN(b) * .07, feather
+        phTriangle 0, -.3, .02, COS(a) * .08, .08, SIN(a) * .07, COS(b) * .08, .08, SIN(b) * .07, feather
+    NEXT
+    phTriangle 0, -.18, .02, -.11, -.5, .02, .11, -.5, .02, feather
+    phObjectEnd
+    FOR k = 1 TO 2
+        s = k * 2 - 3
+        phBirdKit(k) = phObject&
+        phTriangle 0, .2, 0, 0, -.14, 0, s * .5, .1, .05, feather: phTriangle 0, -.14, 0, s * .5, .1, .05, s * .48, -.14, .04, feather
+        phTriangle s * .5, .1, .05, s * .48, -.14, .04, s * .98, -.16, 0, feather
+        phObjectEnd
+    NEXT
+    phFishKit = phObject&
+    FOR i = 0 TO 3
+        a = i * 1.5707963: b = a + 1.5707963
+        phTriangle 0, .25, 0, COS(a) * .035, .05, SIN(a) * .07, COS(b) * .035, .05, SIN(b) * .07, silver
+        phTriangle 0, -.2, 0, COS(a) * .035, .05, SIN(a) * .07, COS(b) * .035, .05, SIN(b) * .07, silver
+    NEXT
+    phTriangle 0, -.16, 0, 0, -.3, .09, 0, -.3, -.09, silver
+    phTriangle 0, .08, .06, 0, -.06, .11, 0, -.06, .04, silver
+    phObjectEnd
+    phLifeOn = -1
+END SUB
+
+'Puts all of them into the scene. Call it before phBuild: after phPutNone, as gates stand still.
+SUB phPutLife
+    DIM AS LONG i, k, m
+    DIM nobody AS phYouType
+    IF phLifeOn = 0 THEN EXIT SUB
+    FOR i = 0 TO phBeings - 1
+        IF phBeing(i).kind = PH_DOOR THEN phPut phGateKit, phBeing(i).x, phBeing(i).y, phGateZ(i), phBeing(i).turned, phBeing(i).size
+    NEXT
+    IF phLifeNew = 0 THEN EXIT SUB
+    phActorsNone
+    FOR i = 0 TO phBeings - 1
+        SELECT CASE phBeing(i).kind
+            CASE PH_CART
+                phLive(i).first = phMover&(phCartKit, phLive(i).x, phLive(i).y, phLive(i).z, 0, phBeing(i).size)
+                FOR k = 0 TO 3: m = phMover&(phWheelKit(k AND 1), phLive(i).x, phLive(i).y, phLive(i).z, 0, phBeing(i).size): NEXT
+            CASE PH_DOOR: phLive(i).first = phMover&(phDoorKit(_CLAMP(CLNG(phBeing(i).a), 0, 4)), phLive(i).x, phLive(i).y, phLive(i).z, 0, phBeing(i).size)
+            CASE PH_KEY: phLive(i).first = phMover&(phKeyKit(_CLAMP(CLNG(phBeing(i).a), 1, 4)), phLive(i).x, phLive(i).y, phLive(i).z, 0, phBeing(i).size)
+            CASE PH_LIFT: phLive(i).first = phMover&(phLiftKit, phLive(i).x, phLive(i).y, phLive(i).z, 0, phBeing(i).size)
+        END SELECT
+    NEXT
+    phBirdsShown = 0
+    IF phWild AND phLandOn THEN
+        phMoversApart
+        'each flock begins at a place of its own, so the tree of boxes keeps it together
+        FOR i = 0 TO 188: phBird(i) = phMover&(phBirdKit(i MOD 3), (i \ 21 MOD 3) * 140 + (i \ 3 MOD 7) * 9, (i \ 63) * 140, 60, 0, 1): NEXT
+        FOR i = 0 TO 3: phFish(i) = phMover&(phFishKit, ph.x, ph.y, -50, 0, 1): phFishAt(i, 5) = 0: NEXT
+        phWildStep 0
+    END IF
+    FOR i = 0 TO phBeings - 1 'the robots last: each is a character
+        IF phBeing(i).kind = PH_ROBOT THEN
+            IF phRobotModel = 0 THEN
+                phRobotModel = phModelFrom&(_EMBEDDED$("phRobot"), "glb")
+                IF phRobotModel = 0 THEN EXIT SUB
+                FOR k = 0 TO phClips&(phRobotModel) - 1
+                    SELECT CASE phClipName$(phRobotModel, k)
+                        CASE "idle": phRobotClip(0) = k
+                        CASE "walk": phRobotClip(1) = k
+                        CASE "run": phRobotClip(2) = k
+                        CASE "attack": phRobotClip(3) = k
+                        CASE "die": phRobotClip(4) = k
+                    END SELECT
+                NEXT
+            END IF
+            IF phActors > UBOUND(phActor) THEN phLive(i).first = -1: _CONTINUE 'as many as there can be
+            phLive(i).first = phCharacter&(phRobotModel, phLive(i).x, phLive(i).y, phLive(i).z, phLive(i).turned + 180, phBeing(i).size)
+        END IF
+    NEXT
+    phLifeNew = 0
+    phLifeStep 0, nobody, -1
+END SUB
+
+'=== Their life =================================================================
+'All of this runs through without a stop for SUB _GL, or the graphics card would keep it waiting.
+$CHECKING:OFF
+
+'Lets all of them go on. Call it for each picture, with the seconds since the last. With going = 0 they stay where they
+'were put; birds and fish don't mind.
+SUB phLifeStep (dt AS SINGLE, you AS phYouType, going AS LONG)
+    DIM i AS LONG
+    IF phLifeOn = 0 OR phLifeNew THEN EXIT SUB
+    phLifeTime = phLifeTime + dt
+    phSaysFor = _MAX(phSaysFor - dt, 0): you.safe = _MAX(you.safe - dt, 0)
+    IF you.here AND you.rides THEN you.rides = 0
+    FOR i = 0 TO phBeings - 1
+        IF going = 0 AND phLive(i).state + phLive(i).way + phLive(i).t + phLive(i).rolled <> 0 THEN phLifeReset i
+        SELECT CASE phBeing(i).kind
+            CASE PH_ROBOT: IF phLive(i).first >= 0 THEN phRobotStep i, dt, you, going 'there may be too many
+            CASE PH_CART: phCartStep i, dt, you, going
+            CASE PH_DOOR: phDoorStep i, dt, you
+            CASE PH_KEY: phKeyStep i, you, going
+            CASE PH_LIFT: phLiftStep i, dt, you, going
+        END SELECT
+    NEXT
+    phWildStep dt
+END SUB
+
+'The height one stands on at a place: in the snow, not on it, and on the ice.
+FUNCTION phStandZ (x AS SINGLE, y AS SINGLE)
+    DIM AS SINGLE z, w
+    z = phFloor(x, y) - .4 * land.snowDeep * _MIN(phSnowAt(x, y), 1)
+    IF land.ice > .5 THEN w = phWaterAt(x, y): IF w > z THEN z = w
+    phStandZ = z
+END FUNCTION
+
+'The same for one which is at z already and may stand on a lift.
+FUNCTION phUnder (x AS SINGLE, y AS SINGLE, z AS SINGLE)
+    DIM AS LONG i
+    DIM AS SINGLE under, topAt
+    under = phStandZ(x, y)
+    FOR i = 0 TO phBeings - 1
+        IF phBeing(i).kind = PH_LIFT THEN
+            topAt = phLive(i).z + .3 * phBeing(i).size
+            IF topAt > under AND topAt < z + .7 AND phInBox&(i, x, y, 1.5, 1.5, 0) THEN under = topAt
+        END IF
+    NEXT
+    phUnder = under
+END FUNCTION
+
+'Is a place inside of a being's box, half as broad and long as given for size 1, and that much more on each side?
+FUNCTION phInBox& (i AS LONG, x AS SINGLE, y AS SINGLE, halfW AS SINGLE, halfL AS SINGLE, more AS SINGLE)
+    DIM AS SINGLE s, c, dx, dy
+    s = SIN(_D2R(phLive(i).turned)): c = COS(_D2R(phLive(i).turned)): dx = x - phLive(i).x: dy = y - phLive(i).y
+    phInBox& = ABS(dx * c - dy * s) < halfW * phBeing(i).size + more AND ABS(dx * s + dy * c) < halfL * phBeing(i).size + more
+END FUNCTION
+
+'Is a door, a lift or a cart within r of a place? The same as phTouch&, which only knows what stands still.
+'but: a cart which doesn't count, or -1.
+FUNCTION phBlocked& (x AS SINGLE, y AS SINGLE, z AS SINGLE, r AS SINGLE, nx AS SINGLE, ny AS SINGLE, nz AS SINGLE, deep AS SINGLE, but AS LONG)
+    DIM AS LONG i
+    DIM s AS SINGLE
+    deep = 0
+    FOR i = 0 TO phBeings - 1
+        s = phBeing(i).size
+        IF i = but OR ABS(x - phLive(i).x) > 3 * s + r OR ABS(y - phLive(i).y) > 3 * s + r THEN _CONTINUE
+        SELECT CASE phBeing(i).kind
+            CASE PH_DOOR: phBoxTouch i, 0, 1.1 * s, .6 * s, .13, 1.1 * s, x, y, z, r, nx, ny, nz, deep
+            CASE PH_LIFT
+                IF z > phLive(i).z THEN phBoxTouch i, 0, .15 * s, 1.5 * s, 1.5 * s, .15 * s, x, y, z, r, nx, ny, nz, deep
+            CASE PH_CART
+                phBoxTouch i, 0, .55 * s, .9 * s, 1.8 * s, .35 * s, x, y, z, r, nx, ny, nz, deep
+                phBoxTouch i, .85 * s, 1.25 * s, .85 * s, .6 * s, .5 * s, x, y, z, r, nx, ny, nz, deep
+        END SELECT
+    NEXT
+    phBlocked& = deep > 0
+END FUNCTION
+
+'A box of a being: its middle so far ahead and up, half its width, length and height. Keeps the deeper touch.
+SUB phBoxTouch (i AS LONG, ahead AS SINGLE, up AS SINGLE, hw AS SINGLE, hl AS SINGLE, hh AS SINGLE, x AS SINGLE, y AS SINGLE, z AS SINGLE, r AS SINGLE, nx AS SINGLE, ny AS SINGLE, nz AS SINGLE, deep AS SINGLE)
+    DIM AS SINGLE s, c, u, v, w, a, b, e, d
+    s = SIN(_D2R(phLive(i).turned)): c = COS(_D2R(phLive(i).turned)): a = x - phLive(i).x: b = y - phLive(i).y
+    u = a * c - b * s: v = a * s + b * c - ahead: w = z - phLive(i).z - up
+    a = u - _CLAMP(u, -hw, hw): b = v - _CLAMP(v, -hl, hl): e = w - _CLAMP(w, -hh, hh)
+    d = SQR(a * a + b * b + e * e)
+    IF d >= r THEN EXIT SUB
+    IF d > .0001 THEN
+        a = a / d: b = b / d: e = e / d: d = r - d
+    ELSE 'in it: out by the nearest side
+        a = 0: b = 0: e = 0
+        IF hw - ABS(u) < hl - ABS(v) AND hw - ABS(u) < hh - ABS(w) THEN
+            a = SGN(u) - (u = 0): d = hw - ABS(u) + r
+        ELSEIF hl - ABS(v) < hh - ABS(w) THEN
+            b = SGN(v) - (v = 0): d = hl - ABS(v) + r
+        ELSE
+            e = SGN(w) - (w = 0): d = hh - ABS(w) + r
+        END IF
+    END IF
+    IF d <= deep THEN EXIT SUB
+    deep = d: nx = a * c + b * s: ny = b * c - a * s: nz = e
+END SUB
+
+'Angles: the shorter way from b to a, -180 to 180.
+FUNCTION phTurnBy (a AS SINGLE, b AS SINGLE)
+    DIM d AS SINGLE
+    d = a - b: phTurnBy = d - INT((d + 180) / 360) * 360
+END FUNCTION
+
+'=== You ========================================================================
+
+'You lose a heart and are pushed away from fx, fy. After that nothing hurts for a moment.
+SUB phHurt (you AS phYouType, who AS STRING, fx AS SINGLE, fy AS SINGLE, push AS SINGLE)
+    DIM AS SINGLE dx, dy, l
+    IF you.safe > 0 THEN EXIT SUB
+    you.hearts = you.hearts - 1: you.safe = 1.2
+    dx = you.x - fx: dy = you.y - fy: l = _MAX(SQR(dx * dx + dy * dy), .01)
+    you.vx = dx / l * push: you.vy = dy / l * push: you.vz = 3: you.standing = 0
+    phSay "hurt by " + who, 3
+    IF you.hearts > 0 THEN EXIT SUB
+    you.hearts = PH_HEARTS: you.safe = 2.4: you.drives = 0
+    you.x = you.backX: you.y = you.backY: you.z = phStandZ(you.x, you.y): you.vx = 0: you.vy = 0: you.vz = 0
+    ph.yaw = you.backYaw
+    phSay who + " got you. Back to the start", 4
+END SUB
+
+'Your footprints, and the rings you make in the water. looks: where you look.
+SUB phYourSteps (you AS phYouType, dt AS SINGLE, looks AS SINGLE)
+    DIM AS SINGLE v, s, c
+    IF you.flying OR you.drives THEN EXIT SUB
+    v = SQR(you.vx * you.vx + you.vy * you.vy)
+    IF v < .3 THEN you.stepped = _MAX(you.stepped, .4): EXIT SUB
+    you.stepped = you.stepped + v * dt
+    IF phWaterAt(you.x, you.y) > you.z + .1 AND you.onIce = 0 THEN
+        IF you.stepped > .8 THEN phRing you.x, you.y, .5: you.stepped = 0
+        EXIT SUB
+    END IF
+    IF you.standing = 0 OR you.onIce OR you.rides OR you.stepped < .6 + v * .055 THEN EXIT SUB
+    IF ABS(you.z - phStandZ(you.x, you.y)) > .15 THEN EXIT SUB 'on a roof
+    you.stepped = 0: you.side = -you.side: IF you.side = 0 THEN you.side = 1
+    s = SIN(_D2R(looks)): c = COS(_D2R(looks))
+    phFootprint you.x + c * .12 * you.side, you.y - s * .12 * you.side, looks, you.side, 1, 0
+END SUB
+
+'=== Robots =====================================================================
+'A robot stands guard or walks its way there and back, and chases you when it sees you. When you got away, or it has gone
+'too far, it walks back. Within reach it hurts. A jump onto its head knocks it out, and so does a cart, which throws it.
+
+SUB phRobotStep (i AS LONG, dt AS SINGLE, you AS phYouType, going AS LONG)
+    DIM AS SINGLE dx, dy, dz, d, wasX, wasY, reach, topAt, sped, size, r
+    DIM AS LONG k, sees
+    size = phBeing(i).size: reach = .35 * size: topAt = 1.8 * size
+    wasX = phLive(i).x: wasY = phLive(i).y
+    dx = you.x - wasX: dy = you.y - wasY: dz = you.z - phLive(i).z: d = SQR(dx * dx + dy * dy)
+    IF going = 0 THEN
+        phLive(i).z = phStandZ(phLive(i).x, phLive(i).y): phLive(i).turned = phBeing(i).turned
+    ELSEIF phLive(i).state = PH_LIES THEN
+        IF phLive(i).thrown THEN
+            phLive(i).x = phLive(i).x + phLive(i).vx * dt: phLive(i).y = phLive(i).y + phLive(i).vy * dt: phLive(i).z = phLive(i).z + phLive(i).vz * dt
+            phLive(i).vz = phLive(i).vz - 9.8 * dt: phLive(i).spin = phLive(i).spin + 400 * dt
+            phKeepOut i, phLive(i).x, phLive(i).y, phLive(i).z
+            r = phStandZ(phLive(i).x, phLive(i).y)
+            IF phLive(i).vz < 0 AND phLive(i).z <= r THEN phLive(i).z = r: phLive(i).thrown = 0: phLive(i).spin = 0
+        ELSE
+            phLive(i).t = phLive(i).t + dt
+            IF phBeing(i).c > 0 AND phLive(i).t >= phBeing(i).c THEN phLifeReset i
+        END IF
+    ELSE
+        phLive(i).t = phLive(i).t + dt
+        k = phCartHit&(i)
+        IF k >= 0 THEN
+            dx = phLive(i).x - phLive(k).x: dy = phLive(i).y - phLive(k).y: r = _MAX(SQR(dx * dx + dy * dy), .01)
+            phLive(i).state = PH_LIES: phLive(i).t = 0: phLive(i).thrown = -1: phLive(i).spin = 0
+            phLive(i).vx = phHitX * 1.2 + dx / r * 2.5: phLive(i).vy = phHitY * 1.2 + dy / r * 2.5: phLive(i).vz = 4
+            IF you.drives = k + 1 THEN you.points = you.points + 1: phSay "ran into a robot", 2
+        ELSEIF you.here AND you.flying = 0 AND you.drives = 0 AND d < reach + .3 AND you.vz <= .5 AND dz > topAt - .45 * size AND dz < topAt + .5 THEN
+            phLive(i).state = PH_LIES: phLive(i).t = 0
+            you.vz = 8: you.standing = 0: you.points = you.points + 1: phSay "knocked out a robot", 2
+        ELSE
+            sees = you.here AND you.flying = 0 AND d < phBeing(i).a AND ABS(dz) < 3
+            SELECT CASE phLive(i).state
+                CASE PH_WATCHES
+                    IF sees THEN
+                        phLive(i).state = PH_CHASES: phLive(i).leftX = wasX: phLive(i).leftY = wasY
+                    ELSEIF phBeing(i).points = 0 THEN
+                        k = phToward&(i, phBeing(i).x, phBeing(i).y, 1.4, .3, dt)
+                        IF k THEN phLive(i).turned = phLive(i).turned + _CLAMP(phTurnBy(phBeing(i).turned, phLive(i).turned), -180 * dt, 180 * dt)
+                    ELSE
+                        k = phLive(i).goal
+                        IF k = 0 THEN dx = phBeing(i).x: dy = phBeing(i).y ELSE dx = phWayX(i * PH_WAY + k - 1): dy = phWayY(i * PH_WAY + k - 1)
+                        IF phToward&(i, dx, dy, 1.4, .2, dt) THEN 'there, and on to the next, at the end back again
+                            IF k >= phBeing(i).points THEN phLive(i).back = -1
+                            IF k = 0 THEN phLive(i).back = 0
+                            phLive(i).goal = _CLAMP(k + 1 + 2 * phLive(i).back, 0, phBeing(i).points)
+                        END IF
+                    END IF
+                CASE PH_CHASES
+                    IF you.here = 0 OR you.flying OR d > phBeing(i).a * 1.5 OR ABS(dz) > 4 OR SQR((phLive(i).leftX - wasX) ^ 2 + (phLive(i).leftY - wasY) ^ 2) > phBeing(i).a * 2.5 THEN
+                        phLive(i).state = PH_RETURNS 'and it doesn't look until it's back
+                    ELSE
+                        k = phToward&(i, you.x, you.y, phBeing(i).b, reach + .65, dt)
+                    END IF
+                CASE PH_RETURNS
+                    IF phToward&(i, phLive(i).leftX, phLive(i).leftY, 1.8, .3, dt) THEN phLive(i).state = PH_WATCHES
+            END SELECT
+            IF you.here AND you.flying = 0 AND you.drives = 0 AND d < reach + .85 AND dz < topAt - .45 * size AND dz > -1.7 THEN
+                'not through a wall
+                k = phTouch&((you.x + phLive(i).x) / 2, (you.y + phLive(i).y) / 2, you.z + 1.1, .1, dx, dy, dz, r) OR phBlocked&((you.x + phLive(i).x) / 2, (you.y + phLive(i).y) / 2, you.z + 1.1, .1, dx, dy, dz, r, -1)
+                IF k = 0 THEN phHurt you, "a robot", phLive(i).x, phLive(i).y, 6
+            END IF
+        END IF
+    END IF
+
+    phLive(i).turned = phLive(i).turned - INT(phLive(i).turned / 360) * 360
+
+    'how fast it went, its steps, and how it moves
+    IF dt > 0 THEN sped = SQR((phLive(i).x - wasX) ^ 2 + (phLive(i).y - wasY) ^ 2) / dt: IF sped > 15 THEN sped = 0
+    IF phLive(i).state <> PH_LIES THEN
+        phLive(i).stepped = phLive(i).stepped + sped * dt
+        IF phLive(i).stepped > _MAX(.75, sped * .33) * size THEN
+            phLive(i).stepped = 0: phLive(i).side = -phLive(i).side
+            r = _D2R(phLive(i).turned)
+            phFootprint phLive(i).x + COS(r) * .11 * size * phLive(i).side, phLive(i).y - SIN(r) * .11 * size * phLive(i).side, phLive(i).turned, phLive(i).side, _CLAMP(size, .5, 2.5), -1
+        END IF
+    END IF
+    phRobotPose i, dt * -(going <> 0), sped, d
+END SUB
+
+'The robot's clips: each at a rate which keeps its feet with the ground, and softly from one to the next.
+SUB phRobotPose (i AS LONG, dt AS SINGLE, sped AS SINGLE, d AS SINGLE)
+    DIM AS LONG c, a
+    DIM AS SINGLE rate, l, z, pace
+    a = phLive(i).first: IF a < 0 THEN EXIT SUB
+    pace = sped / phBeing(i).size: rate = 1
+    IF phLive(i).state = PH_LIES THEN
+        c = 4
+    ELSEIF phLive(i).state = PH_CHASES AND d < .35 * phBeing(i).size + 1.1 THEN
+        c = 3
+    ELSEIF pace > 2.5 OR (phLive(i).state = PH_CHASES AND pace > .15) THEN
+        c = 2: rate = _CLAMP(pace / 2.3, .6, 2)
+    ELSEIF pace > .15 THEN
+        c = 1: rate = _CLAMP(pace / .9, .5, 2)
+    END IF
+    IF c <> phLive(i).clip THEN phLive(i).wasClip = phLive(i).clip: phLive(i).wasT = phLive(i).clipT: phLive(i).clip = c: phLive(i).clipT = 0: phLive(i).blend = 0
+    phLive(i).clipT = phLive(i).clipT + dt * rate: phLive(i).wasT = phLive(i).wasT + dt: phLive(i).blend = _MIN(phLive(i).blend + dt / .2, 1)
+    IF c = 4 THEN l = phClipLength(phRobotModel, phRobotClip(4)) - .01: IF phLive(i).clipT > l THEN phLive(i).clipT = l 'it stays down
+    z = phLive(i).z: IF phLive(i).state = PH_LIES AND phLive(i).t > 3 THEN z = z - 60 'out of sight
+    phPlace a, phLive(i).x, phLive(i).y, z, phLive(i).turned + 180
+    phActor(a).lean = phLive(i).spin
+    phPlay a, phRobotClip(c), phLive(i).clipT
+    IF phLive(i).blend < 1 THEN phMixIn a, phRobotClip(phLive(i).wasClip), phLive(i).wasT, 1 - phLive(i).blend
+END SUB
+
+'A step to a place, around what is in the way. Is true when it's there.
+FUNCTION phToward& (i AS LONG, gx AS SINGLE, gy AS SINGLE, pace AS SINGLE, near AS SINGLE, dt AS SINGLE)
+    DIM AS SINGLE dx, dy, l, a, stride, x, y, z, size
+    size = phBeing(i).size
+    dx = gx - phLive(i).x: dy = gy - phLive(i).y: l = SQR(dx * dx + dy * dy): stride = pace * dt
+    IF l > .01 THEN a = _R2D(_ATAN2(dx, dy)) ELSE a = phLive(i).turned
+    IF l <= near + stride THEN
+        phToward& = -1
+        phLive(i).z = phUnder(phLive(i).x, phLive(i).y, phLive(i).z)
+        IF l > near * .5 + .1 THEN phLive(i).turned = phLive(i).turned + _CLAMP(phTurnBy(a, phLive(i).turned), -540 * dt, 540 * dt)
+        EXIT FUNCTION
+    END IF
+    phLive(i).dodges = phLive(i).dodges - dt: IF phLive(i).dodges < 0 THEN phLive(i).dodge = 0
+    a = a + phLive(i).dodge
+    phLive(i).turned = phLive(i).turned + _CLAMP(phTurnBy(a, phLive(i).turned), -540 * dt, 540 * dt)
+    x = phLive(i).x + SIN(_D2R(a)) * stride: y = phLive(i).y + COS(_D2R(a)) * stride
+    z = phUnder(x, y, phLive(i).z)
+    'not into deep water, and not up a wall
+    IF phWaterAt(x, y) - z > size OR z - phLive(i).z > stride * 1.5 + .02 THEN x = phLive(i).x: y = phLive(i).y: z = phLive(i).z
+    phKeepOut i, x, y, z
+    l = SQR((x - phLive(i).x) ^ 2 + (y - phLive(i).y) ^ 2)
+    phLive(i).x = x: phLive(i).y = y: phLive(i).z = phUnder(x, y, z)
+    IF l < stride * .4 THEN phLive(i).stuck = phLive(i).stuck + dt ELSE phLive(i).stuck = _MAX(phLive(i).stuck - dt, 0)
+    IF phLive(i).stuck > .3 THEN 'to the side for a moment
+        phLive(i).stuck = 0: phLive(i).dodges = .8 + RND * .8
+        phLive(i).dodge = 80: IF RND < .5 THEN phLive(i).dodge = -80
+    END IF
+END FUNCTION
+
+'Out of trees, rocks, walls, doors and carts.
+SUB phKeepOut (i AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE)
+    DIM AS SINGLE nx, ny, nz, deep, size, l
+    DIM k AS LONG
+    size = phBeing(i).size
+    FOR k = 0 TO 1
+        IF k = 0 THEN
+            IF phTouch&(x, y, z + .95 * size, .36 * size, nx, ny, nz, deep) = 0 THEN _CONTINUE
+        ELSE
+            IF phBlocked&(x, y, z + .95 * size, .36 * size, nx, ny, nz, deep, -1) = 0 THEN _CONTINUE
+        END IF
+        l = SQR(nx * nx + ny * ny): IF l < .2 THEN _CONTINUE
+        x = x + nx / l * deep: y = y + ny / l * deep
+    NEXT
+END SUB
+
+'=== Carts ======================================================================
+'A cart steers like a car: its rear wheels follow, and the front ones turn. Along its way it goes round and round, and it
+'brakes for you and for other carts. You can get into any of them and drive.
+
+SUB phCartStep (i AS LONG, dt AS SINGLE, you AS phYouType, going AS LONG)
+    DIM AS SINGLE size, axles, track, long2, broad, topV, s, c, x, y, gx, gy, d, by, want, steer, rate, ahead2, deep, q, ax, ay, l, h(3), z, goX, goY, nx, ny, nz
+    DIM AS LONG k, j, driven, blocked, bump
+    size = phBeing(i).size: axles = 2.3 * size: track = 1.5 * size: long2 = 3.6 * size: broad = 1.8 * size: topV = _MAX(phBeing(i).a, .5)
+    s = SIN(_D2R(phLive(i).turned)): c = COS(_D2R(phLive(i).turned))
+    driven = you.drives = i + 1
+    x = phLive(i).x - s * axles / 2: y = phLive(i).y - c * axles / 2 'the middle between its rear wheels
+    rate = 1.2
+    IF going = 0 THEN
+        want = 0: phLive(i).v = 0
+    ELSEIF driven THEN
+        steer = you.aside * 35 * (1 - .55 * _CLAMP(ABS(phLive(i).v) / topV, 0, 1)) 'less the faster it is
+        IF you.ahead > 0 THEN
+            want = topV * you.ahead: IF phLive(i).v < -.2 THEN rate = 3
+        ELSEIF you.ahead < 0 THEN
+            want = topV * .35 * you.ahead: IF phLive(i).v > .2 THEN want = 0: rate = 3 'it brakes first, and then goes back
+        ELSE
+            rate = .5
+        END IF
+    ELSEIF phBeing(i).points > 0 AND phLive(i).state = 0 THEN 'its way: to a point which goes ahead of it
+        ahead2 = _MAX(3, long2)
+        phLoopAt i, phLive(i).at, gx, gy
+        d = SQR((gx - x) ^ 2 + (gy - y) ^ 2): by = phTurnBy(_R2D(_ATAN2(gx - x, gy - y)), phLive(i).turned)
+        IF d < ahead2 AND (ABS(by) < 70 OR d < axles * 1.9) THEN 'one inside of its turning circle it would never reach
+            phLive(i).at = phLive(i).at + _MAX(topV, 1) * dt * 1.5
+            phLoopAt i, phLive(i).at, gx, gy
+            d = SQR((gx - x) ^ 2 + (gy - y) ^ 2): by = phTurnBy(_R2D(_ATAN2(gx - x, gy - y)), phLive(i).turned)
+        END IF
+        steer = _R2D(_ATAN2(2 * axles * SIN(_D2R(by)), _MAX(d, 1)))
+        IF ABS(by) > 90 THEN steer = 35 * SGN(by)
+        want = topV * _MAX(.3, COS(_D2R(_MIN(ABS(by), 86)))) * _CLAMP(d / (ahead2 * .5), .15, 1)
+    ELSE 'parked
+        rate = 3
+    END IF
+    'through water it's slower
+    q = _CLAMP(.79 * size, .4, 1.2)
+    deep = phCartDeep(phLive(i).x, phLive(i).y)
+    IF deep > 0 THEN want = want * (1 - .75 * _CLAMP(deep / q, 0, 1)): rate = _MAX(rate, 1.5)
+    IF going AND driven = 0 AND phBeing(i).points > 0 AND phLive(i).state = 0 THEN 'is something in its way, as far as it needs to stop?
+        ahead2 = long2 * .5 + .8 + _MAX(ABS(phLive(i).v), phLive(i).waits * -2) * .35
+        FOR k = 1 TO 4
+            d = ahead2 * k / 4
+            l = _D2R(phLive(i).turned) + TAN(_D2R(phLive(i).steer)) / axles * d * .5
+            ax = phLive(i).x + SIN(l) * d: ay = phLive(i).y + COS(l) * d
+            FOR j = 0 TO phBeings - 1
+                IF j <> i AND phBeing(j).kind = PH_CART THEN IF phInBox&(j, ax, ay, .9, 1.8, .4) THEN blocked = -1
+            NEXT
+            IF phCartDeep(ax + SIN(l) * long2 * .5, ay + COS(l) * long2 * .5) > q THEN blocked = -1
+            IF you.here AND you.drives = 0 AND (you.x - ax) ^ 2 + (you.y - ay) ^ 2 < (broad * .5 + 1) ^ 2 AND ABS(you.z - phLive(i).z) < 2 THEN blocked = -1
+        NEXT
+        IF blocked THEN want = 0: rate = 4
+    END IF
+    phLive(i).waits = blocked
+    phLive(i).steer = phLive(i).steer + (_CLAMP(steer, -35, 35) - phLive(i).steer) * _MIN(dt * 6, 1)
+    phLive(i).v = phLive(i).v + (want - phLive(i).v) * _MIN(dt * rate, 1)
+    IF driven = 0 AND ABS(phLive(i).v) < .02 THEN phLive(i).v = 0
+    phLive(i).turned = phLive(i).turned + _R2D(phLive(i).v / axles * TAN(_D2R(phLive(i).steer)) * dt)
+    phLive(i).turned = phLive(i).turned - INT(phLive(i).turned / 360) * 360
+    s = SIN(_D2R(phLive(i).turned)): c = COS(_D2R(phLive(i).turned))
+    goX = s * phLive(i).v * dt: goY = c * phLive(i).v * dt
+    IF driven AND phLive(i).v <> 0 THEN 'walls, trees, cliffs, deep water and other carts stop it
+        k = SGN(phLive(i).v)
+        ax = x + goX + s * (axles * .5 + long2 * .42 * k): ay = y + goY + c * (axles * .5 + long2 * .42 * k)
+        FOR j = -1 TO 1
+            gx = ax + c * j * broad * .36: gy = ay - s * j * broad * .36: z = _MAX(phStandZ(gx, gy), phLive(i).z) + .75 * size
+            IF phTouch&(gx, gy, z, .3 * size, nx, ny, nz, l) THEN IF (nx * s + ny * c) * k < -.3 THEN bump = -1
+            IF phBlocked&(gx, gy, z, .3 * size, nx, ny, nz, l, i) THEN IF (nx * s + ny * c) * k < -.3 THEN bump = -1
+        NEXT
+        IF phStandZ(ax + goX, ay + goY) - phStandZ(ax, ay) > SQR(goX * goX + goY * goY) * 1.2 + .01 THEN bump = -1
+        l = phCartDeep(ax + goX, ay + goY)
+        IF l > q AND l >= phCartDeep(ax, ay) - .002 THEN bump = -1: phSay "too deep to drive on", 2
+        IF bump THEN goX = 0: goY = 0: phLive(i).v = -phLive(i).v * .2
+    END IF
+    x = x + goX: y = y + goY
+    phLive(i).rolled = phLive(i).rolled + goX * s + goY * c
+    phLive(i).x = x + s * axles / 2: phLive(i).y = y + c * axles / 2
+
+    'the ground under its wheels: rear left, rear right, front left, front right
+    FOR k = 0 TO 3
+        l = ((k AND 1) - .5) * track: d = ((k \ 2) - .5) * axles
+        h(k) = phUnder(phLive(i).x + c * l + s * d, phLive(i).y - s * l + c * d, phLive(i).z + .2)
+    NEXT
+    z = (h(0) + h(1) + h(2) + h(3)) / 4
+    IF z >= phLive(i).z OR dt = 0 OR going = 0 THEN
+        phLive(i).z = z: phLive(i).vz = 0
+    ELSE 'over an edge it falls
+        phLive(i).vz = phLive(i).vz + 9.8 * dt: phLive(i).z = _MAX(z, phLive(i).z - phLive(i).vz * dt)
+        IF phLive(i).z <= z THEN phLive(i).vz = 0
+    END IF
+    q = 1: IF phLive(i).z > z + .1 THEN q = _MIN(dt * 2, 1)
+    phLive(i).pitch = phLive(i).pitch + (_R2D(_ATAN2((h(2) + h(3) - h(0) - h(1)) / 2, axles)) - phLive(i).pitch) * q
+    phLive(i).roll = phLive(i).roll + (_R2D(_ATAN2((h(0) + h(2) - h(1) - h(3)) / 2, track)) - phLive(i).roll) * q
+    phLive(i).twist = _CLAMP((h(0) + h(3) - h(1) - h(2)) / 4, -.12, .12)
+    IF phLive(i).first >= 0 THEN
+        phMoveTo phLive(i).first, phLive(i).x, phLive(i).y, phLive(i).z, phLive(i).turned, phLive(i).pitch, phLive(i).roll, size
+        FOR k = 0 TO 3
+            l = 0: IF k > 1 THEN l = phLive(i).steer
+            d = phLive(i).twist / size: IF k = 1 OR k = 2 THEN d = -d
+            phMoveOn phLive(i).first + 1 + k, phLive(i).first, ((k AND 1) - .5) * 1.5, ((k \ 2) - .5) * 2.3, .36 + d, l, -_R2D(phLive(i).rolled / (.36 * size)), 0, 1
+        NEXT
+    END IF
+    IF driven THEN you.x = phLive(i).x: you.y = phLive(i).y: you.z = phLive(i).z + .5 * size: you.vx = s * phLive(i).v: you.vy = c * phLive(i).v: you.vz = 0
+
+    'the rear wheels' marks, a piece for each .6 metres, and rings in the water
+    gx = c * track / 2: gy = -s * track / 2
+    IF ABS(phLive(i).v) > .05 THEN
+        IF phLive(i).rutAt < 0 THEN phLive(i).lx = x - gx: phLive(i).ly = y - gy: phLive(i).rx = x + gx: phLive(i).ry = y + gy: phLive(i).rutAt = 0
+        IF (phLive(i).lx - x + gx) ^ 2 + (phLive(i).ly - y + gy) ^ 2 > .36 AND phLive(i).z < z + .1 THEN
+            IF (x - ph.x) ^ 2 + (y - ph.y) ^ 2 < 8100 THEN
+                q = _CLAMP(broad * .13, .12, .5)
+                phWheelMark phLive(i).lx, phLive(i).ly, x - gx, y - gy, q, phLive(i).rutAt: phWheelMark phLive(i).rx, phLive(i).ry, x + gx, y + gy, q, phLive(i).rutAt
+                IF deep > .05 THEN phLive(i).side = -phLive(i).side: phRing x + gx * phLive(i).side, y + gy * phLive(i).side, .7
+            END IF
+            phLive(i).rutAt = phLive(i).rutAt + SQR((phLive(i).lx - x + gx) ^ 2 + (phLive(i).ly - y + gy) ^ 2)
+            phLive(i).lx = x - gx: phLive(i).ly = y - gy: phLive(i).rx = x + gx: phLive(i).ry = y + gy
+        END IF
+    END IF
+    'it nudges you aside
+    IF driven = 0 AND you.here AND you.flying = 0 AND ABS(phLive(i).v) > .3 AND ABS(you.z - phLive(i).z) < 1 THEN
+        IF phInBox&(i, you.x, you.y, .9, 1.8, .35) THEN
+            l = SGN((you.x - x) * c - (you.y - y) * s): IF l = 0 THEN l = 1
+            you.vx = c * l * 3 + s * phLive(i).v * .5: you.vy = -s * l * 3 + c * phLive(i).v * .5: you.vz = 2: you.standing = 0
+        END IF
+    END IF
+END SUB
+
+FUNCTION phCartDeep (x AS SINGLE, y AS SINGLE) 'the water over the ground
+    IF land.ice > .5 THEN EXIT FUNCTION
+    phCartDeep = _MAX(phWaterAt(x, y) - phFloor(x, y), 0)
+END FUNCTION
+
+'The place so many metres round a cart's way, which ends where it begins.
+SUB phLoopAt (i AS LONG, way AS SINGLE, gx AS SINGLE, gy AS SINGLE)
+    DIM AS LONG k, pass, n
+    DIM AS SINGLE x, y, x2, y2, l, whole, d
+    n = phBeing(i).points
+    FOR pass = 0 TO 1
+        IF pass THEN d = way: IF whole > .01 THEN d = d - INT(d / whole) * whole
+        x = phBeing(i).x: y = phBeing(i).y
+        FOR k = 0 TO n
+            IF k < n THEN x2 = phWayX(i * PH_WAY + k): y2 = phWayY(i * PH_WAY + k) ELSE x2 = phBeing(i).x: y2 = phBeing(i).y
+            l = SQR((x2 - x) ^ 2 + (y2 - y) ^ 2)
+            IF pass = 0 THEN
+                whole = whole + l
+            ELSEIF d <= l OR k = n THEN
+                d = _CLAMP(d / _MAX(l, .001), 0, 1): gx = x + (x2 - x) * d: gy = y + (y2 - y) * d: EXIT SUB
+            ELSE
+                d = d - l
+            END IF
+            x = x2: y = y2
+        NEXT
+    NEXT
+END SUB
+
+'The cart which runs into robot i, faster than 2 metres a second, or -1. phHitX and phHitY are how fast it was.
+FUNCTION phCartHit& (i AS LONG)
+    DIM k AS LONG
+    phCartHit& = -1
+    FOR k = 0 TO phBeings - 1
+        IF phBeing(k).kind = PH_CART AND ABS(phLive(k).v) > 2 AND ABS(phLive(k).z - phLive(i).z) < 2 THEN
+            IF phInBox&(k, phLive(i).x, phLive(i).y, .9, 1.8, .35 * phBeing(i).size + .1) THEN
+                phHitX = SIN(_D2R(phLive(k).turned)) * phLive(k).v: phHitY = COS(_D2R(phLive(k).turned)) * phLive(k).v
+                phLive(k).v = phLive(k).v * .7: phCartHit& = k: EXIT FUNCTION
+            END IF
+        END IF
+    NEXT
+END FUNCTION
+
+'The cart you could get into from where you are, or -1.
+FUNCTION phCartNear& (you AS phYouType)
+    DIM i AS LONG, d AS SINGLE, best AS SINGLE
+    phCartNear& = -1: best = 1E9
+    IF you.flying OR you.drives THEN EXIT FUNCTION
+    FOR i = 0 TO phBeings - 1
+        IF phBeing(i).kind = PH_CART AND ABS(phLive(i).z - you.z) < 2 THEN
+            d = SQR((phLive(i).x - you.x) ^ 2 + (phLive(i).y - you.y) ^ 2)
+            IF d < 1.8 * phBeing(i).size + 1.5 AND d < best THEN best = d: phCartNear& = i
+        END IF
+    NEXT
+END FUNCTION
+
+'Into the nearest cart, or out of it on its left side. It stays where you leave it.
+SUB phUseCart (you AS phYouType)
+    DIM AS LONG i
+    DIM AS SINGLE s, c, l
+    IF you.drives THEN
+        i = you.drives - 1: you.drives = 0: phLive(i).state = 1
+        s = SIN(_D2R(phLive(i).turned)): c = COS(_D2R(phLive(i).turned)): l = .9 * phBeing(i).size + .8
+        you.x = phLive(i).x - c * l: you.y = phLive(i).y + s * l: you.z = _MAX(phUnder(you.x, you.y, phLive(i).z + .5), phLive(i).z)
+        you.vx = 0: you.vy = 0: you.vz = 0: ph.yaw = phLive(i).turned: ph.pitch = 0
+        EXIT SUB
+    END IF
+    i = phCartNear&(you): IF i < 0 THEN EXIT SUB
+    you.drives = i + 1: you.standing = 0: you.swimming = 0: you.onIce = 0
+    ph.yaw = phLive(i).turned: ph.pitch = -8
+    phSay "W and S: go and brake   A and D: steer   E: get out", 5
+END SUB
+
+'While you drive: the camera behind and above the cart. It follows its turns, and comes back behind it when you looked
+'around.
+SUB phDriveView (you AS phYouType, dt AS SINGLE)
+    STATIC AS SINGLE wasTurned, x, y, z
+    STATIC was AS LONG
+    DIM AS SINGLE a, l, gx, gy, gz, nx, ny, nz, deep, size, b
+    DIM AS LONG i, k
+    i = you.drives - 1: IF i < 0 THEN was = 0: EXIT SUB
+    size = phBeing(i).size
+    IF was <> you.drives THEN was = you.drives: wasTurned = phLive(i).turned: x = ph.x: y = ph.y: z = ph.z
+    ph.yaw = ph.yaw + phTurnBy(phLive(i).turned, wasTurned): wasTurned = phLive(i).turned
+    IF ABS(phLive(i).v) > .5 THEN ph.yaw = ph.yaw + phTurnBy(phLive(i).turned, ph.yaw) * _MIN(dt * .8, 1)
+    a = _D2R(ph.yaw): b = _D2R(_CLAMP(ph.pitch, -70, 20)): l = 4.7 * size + 3
+    gx = -SIN(a) * COS(b) * l: gy = -COS(a) * COS(b) * l: gz = 1.4 + .9 * size - SIN(b) * l
+    FOR k = 12 TO 30 'nearer, if something is in between
+        IF phTouch&(phLive(i).x + gx * k / 30, phLive(i).y + gy * k / 30, phLive(i).z + 1.2 * size + (gz - 1.2 * size) * k / 30, .3, nx, ny, nz, deep) THEN EXIT FOR
+    NEXT
+    IF k <= 30 THEN l = (k - 1) / 30: gx = gx * l: gy = gy * l: gz = 1.2 * size + (gz - 1.2 * size) * l
+    l = 1 - EXP(-dt * 9)
+    x = x + (phLive(i).x + gx - x) * l: y = y + (phLive(i).y + gy - y) * l: z = z + (phLive(i).z + gz - z) * l
+    z = _MAX(z, _MAX(phFloor(x, y) + .7, phWaterAt(x, y) + .5))
+    ph.x = x: ph.y = y: ph.z = z
+END SUB
+
+'=== Doors, keys and lifts ======================================================
+
+FUNCTION phGateZ (i AS LONG) 'a gate stands on the lower one of its two sides
+    DIM AS SINGLE a, l
+    a = _D2R(phBeing(i).turned): l = .8 * phBeing(i).size
+    phGateZ = _MIN(phHeight(phBeing(i).x + COS(a) * l, phBeing(i).y - SIN(a) * l), phHeight(phBeing(i).x - COS(a) * l, phBeing(i).y + SIN(a) * l))
+END FUNCTION
+
+'A door goes up while you are near it. A locked one only if you have its key.
+SUB phDoorStep (i AS LONG, dt AS SINGLE, you AS phYouType)
+    DIM AS SINGLE a, dx, dy, size, near
+    size = phBeing(i).size: near = phLive(i).way
+    phLive(i).x = phBeing(i).x: phLive(i).y = phBeing(i).y: phLive(i).turned = phBeing(i).turned
+    a = _D2R(phBeing(i).turned): dx = you.x - phBeing(i).x: dy = you.y - phBeing(i).y
+    IF you.here AND ABS(dx * COS(a) - dy * SIN(a)) < .6 * size + 1 AND ABS(dx * SIN(a) + dy * COS(a)) < 4 AND ABS(you.z - phGateZ(i)) < 3 THEN
+        IF phBeing(i).a < .5 THEN
+            near = 1
+        ELSEIF you.keys AND _SHL(1, CLNG(phBeing(i).a)) THEN
+            near = 1
+        ELSE
+            near = 0: IF phSaysFor = 0 THEN phSay "locked: it needs the " + phKeyName$(phBeing(i).a) + " key", 2
+        END IF
+    ELSE
+        near = 0
+        IF ABS(dx * COS(a) - dy * SIN(a)) < .6 * size + .4 AND ABS(dx * SIN(a) + dy * COS(a)) < .8 AND you.here THEN near = phLive(i).way
+    END IF
+    phLive(i).way = phLive(i).way + _CLAMP(near - phLive(i).way, -dt / .8, dt / .8)
+    phLive(i).z = phGateZ(i) + 2.2 * size * phStep(0, 1, phLive(i).way)
+    IF phLive(i).first >= 0 THEN phMoveTo phLive(i).first, phLive(i).x, phLive(i).y, phLive(i).z, phLive(i).turned, 0, 0, size
+END SUB
+
+SUB phKeyStep (i AS LONG, you AS phYouType, going AS LONG)
+    DIM AS SINGLE size, t
+    size = phBeing(i).size
+    phLive(i).x = phBeing(i).x: phLive(i).y = phBeing(i).y: phLive(i).z = phStandZ(phBeing(i).x, phBeing(i).y) + .3
+    IF you.here AND phLive(i).state = 0 AND SQR((you.x - phLive(i).x) ^ 2 + (you.y - phLive(i).y) ^ 2) < .6 + .4 * size AND ABS(you.z - phLive(i).z + .3) < 1.4 THEN
+        phLive(i).state = 1
+        you.keys = you.keys OR _SHL(1, CLNG(phBeing(i).a))
+        phSay "the " + phKeyName$(phBeing(i).a) + " key", 3
+    END IF
+    IF phLive(i).state THEN size = .0001 'you have it
+    IF going THEN t = phLifeTime
+    IF phLive(i).first >= 0 THEN phMoveTo phLive(i).first, phLive(i).x, phLive(i).y, phLive(i).z + .05 * SIN(t * 2), phBeing(i).turned + t * 60, 0, 0, size
+END SUB
+
+'From 0 to 1 and back, with a wait at each end.
+FUNCTION phThereBack (t AS SINGLE, seconds AS SINGLE, waits AS SINGLE)
+    DIM u AS SINGLE
+    u = t - INT(t / (2 * (seconds + waits))) * 2 * (seconds + waits)
+    IF u < waits + seconds THEN phThereBack = phStep(waits, waits + seconds, u) ELSE phThereBack = 1 - phStep(waits * 2 + seconds, waits * 2 + seconds * 2, u)
+END FUNCTION
+
+'A lift goes up, or to the first point of its way, and back again, and takes you along when you stand on it.
+SUB phLiftStep (i AS LONG, dt AS SINGLE, you AS phYouType, going AS LONG)
+    DIM AS SINGLE x, y, z, s, up
+    DIM on2 AS LONG
+    up = phLive(i).z + .3 * phBeing(i).size
+    on2 = you.here AND you.flying = 0 AND you.drives = 0 AND ABS(you.z - up) < .25 AND you.vz < 1
+    IF on2 THEN on2 = phInBox&(i, you.x, you.y, 1.5, 1.5, .1)
+    x = phLive(i).x: y = phLive(i).y: z = phLive(i).z
+    IF going THEN phLive(i).t = phLive(i).t + dt: s = phThereBack(phLive(i).t, _MAX(phBeing(i).b, .2), phBeing(i).c)
+    phLive(i).way = s: phLive(i).turned = phBeing(i).turned
+    phLive(i).x = phBeing(i).x: phLive(i).y = phBeing(i).y
+    phLive(i).z = phStandZ(phBeing(i).x, phBeing(i).y) - .22 * phBeing(i).size + phBeing(i).a * s 'its top is just above the ground
+    IF phBeing(i).points > 0 THEN phLive(i).x = phBeing(i).x + (phWayX(i * PH_WAY) - phBeing(i).x) * s: phLive(i).y = phBeing(i).y + (phWayY(i * PH_WAY) - phBeing(i).y) * s
+    IF on2 THEN
+        you.x = you.x + phLive(i).x - x: you.y = you.y + phLive(i).y - y: you.z = phLive(i).z + .3 * phBeing(i).size
+        you.eye = you.eye + phLive(i).z - z: you.vz = _MAX(you.vz, 0)
+        you.standing = -1: you.rides = i + 1
+    END IF
+    IF phLive(i).first >= 0 THEN phMoveTo phLive(i).first, phLive(i).x, phLive(i).y, phLive(i).z, phLive(i).turned, 0, 0, phBeing(i).size
+END SUB
+
+'=== Birds and fish =============================================================
+
+FUNCTION phChance (a AS SINGLE, b AS SINGLE) '0 to 1, always the same for the same numbers
+    DIM d AS DOUBLE
+    d = SIN(a * 12.9898# + b * 78.233#) * 43758.5453#: phChance = d - INT(d)
+END FUNCTION
+
+'Birds: flocks which circle over the land by day, each in its own square of 140 metres, so there are always some near the
+'camera. There are fewer when it's cloudy or winter, and none by night and in rain. A flock has the same place among the
+'movers wherever it is, for the sake of the tree of boxes.
+'Fish: now and then one jumps out of deep water near the camera.
+SUB phWildStep (dt AS SINGLE)
+    DIM AS LONG i, j, k, cx, cy, slot, m
+    DIM AS SINGLE shown, x, y, z, r, w, a, flap, seed, turned, midX, midY, midZ, u, f, size
+    IF phWild = 0 OR phLandOn = 0 THEN EXIT SUB
+    phQuiet = -1 'they're too small to change the light
+    shown = phStep(-5, 3, ph.sunHeight) * (1 - .6 * phStep(0, .6, ph.weather)) * (1 - phStep(.45, 1, ph.weather))
+    f = ph.season - 4 * INT(ph.season / 4): shown = shown * (1 - .7 * phStep(0, 1, 1 - ABS(f - 3)))
+    IF shown < .02 THEN shown = 0
+    IF shown > 0 OR phBirdsShown THEN
+        FOR j = -1 TO 1
+            FOR i = -1 TO 1
+                cx = INT(ph.x / 140) + i: cy = INT(ph.y / 140) + j
+                slot = (cx + 3000) MOD 3 + 3 * ((cy + 3000) MOD 3): seed = cx * 7.31 + cy * 13.17
+                size = 1: IF shown = 0 OR (phChance(seed, .5) > shown * .75 AND (i <> 0 OR j <> 0 OR shown < .3)) THEN size = .0001
+                midX = (cx + .2 + .6 * phChance(seed, 1.1)) * 140: midY = (cy + .2 + .6 * phChance(seed, 3.7)) * 140
+                midZ = _MAX(phFloor(midX, midY), _MAX(_MAX(phFloor(midX - 25, midY), phFloor(midX + 25, midY)), _MAX(phFloor(midX, midY - 25), phFloor(midX, midY + 25))))
+                IF land.seaOn THEN midZ = _MAX(midZ, land.sea)
+                midZ = midZ + 12 + 28 * phChance(seed, 2.3)
+                FOR k = 0 TO PH_FLOCK - 1
+                    r = 10 + 18 * phChance(seed + k, 4.1)
+                    w = (9 + 3 * phChance(seed + k, 6.7)) / r: IF phChance(seed, 5.3) > .5 THEN w = -w
+                    a = phLifeTime * w + phChance(seed + k, 7.9) * 6.2831853
+                    x = midX + COS(a) * r: y = midY + SIN(a) * r: z = midZ + 3 * SIN(phLifeTime * .3 + k) + k * 1.3
+                    turned = -_R2D(a): IF w < 0 THEN turned = turned + 180
+                    'they flap for a while and then glide, leaning into the bend
+                    flap = SIN(phLifeTime * 11 + k * 1.7) * phStep(.2, .7, SIN(phLifeTime * .5 + k * 2.1 + seed) * .5 + .5) * 28 + 6
+                    m = slot * PH_FLOCK + k
+                    phBirdMove m, x, y, z, turned, 18 * SGN(-w), flap, size
+                NEXT
+            NEXT
+        NEXT
+        phBirdsShown = shown > 0
+    END IF
+
+    phFishNext = phFishNext - dt
+    IF phFishNext < 0 THEN
+        phFishNext = .8 + RND * 2.5
+        FOR i = 0 TO 3
+            IF phFishAt(i, 5) <= 0 AND land.ice < .2 THEN
+                a = _D2R(ph.yaw) + (RND - .5) * 2.6: r = 8 + RND * 48
+                x = ph.x + SIN(a) * r: y = ph.y + COS(a) * r: z = phWaterAt(x, y)
+                IF z - phFloor(x, y) > 1.2 THEN
+                    a = a + 1.5707963 + (RND - .5) * 1.2: IF RND < .5 THEN a = a + 3.1415927
+                    phFishAt(i, 0) = x: phFishAt(i, 1) = y: phFishAt(i, 2) = z: phFishAt(i, 3) = SIN(a): phFishAt(i, 4) = COS(a): phFishAt(i, 5) = .9
+                    phRing x - SIN(a) * .8, y - COS(a) * .8, 1
+                END IF
+                EXIT FOR
+            END IF
+        NEXT
+    END IF
+    FOR i = 0 TO 3 'an arc of 1.6 metres in .9 seconds
+        IF phFishAt(i, 5) > 0 THEN
+            phFishAt(i, 5) = phFishAt(i, 5) - dt
+            u = _CLAMP(1 - phFishAt(i, 5) / .9, 0, 1): r = u * 1.6 - .8
+            IF phFishAt(i, 5) <= 0 THEN phRing phFishAt(i, 0) + phFishAt(i, 3) * .8, phFishAt(i, 1) + phFishAt(i, 4) * .8, 1
+            size = 1.3: IF phFishAt(i, 5) <= 0 THEN size = .0001
+            phMoveTo phFish(i), phFishAt(i, 0) + phFishAt(i, 3) * r, phFishAt(i, 1) + phFishAt(i, 4) * r, phFishAt(i, 2) - .15 + 2.8 * u * (1 - u), _R2D(_ATAN2(phFishAt(i, 3), phFishAt(i, 4))), 58 * (1 - 2 * u), 8 * SIN(u * 30), size
+        END IF
+    NEXT
+    phQuiet = 0
+END SUB
+
+'A bird: its body and two wings on it.
+SUB phBirdMove (m AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, bank AS SINGLE, flap AS SINGLE, size AS SINGLE)
+    phMoveTo phBird(m * 3), x, y, z, turned, 0, bank, size
+    phMoveOn phBird(m * 3 + 1), phBird(m * 3), 0, 0, 0, 0, 0, flap, 1
+    phMoveOn phBird(m * 3 + 2), phBird(m * 3), 0, 0, 0, 0, 0, -flap, 1
+END SUB
+$CHECKING:ON
+
+'$INCLUDE:'terrain.bm'
+'$INCLUDE:'models.bm'

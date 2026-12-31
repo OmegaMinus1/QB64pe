@@ -1,6 +1,6 @@
 # Photon: sky, weather, ray tracing and path tracing
 
-A library for `SUB _GL`. You describe a scene in BASIC with balls, boxes, triangles, lamps, 3D models, moving characters and a landscape, and it draws it with a sky, clouds, weather, soft shadows, reflections and glass. It needs OpenGL 3.3, so it also runs on macOS. No special ray tracing hardware is needed, but on Macs with an M3 or later it is used.
+A library for `SUB _GL`. You describe a scene in BASIC with balls, boxes, triangles, lamps, 3D models, moving characters, a landscape and what lives in it, and it draws it with a sky, clouds, weather, soft shadows, reflections and glass. It needs OpenGL 3.3, so it also runs on macOS. No special ray tracing hardware is needed, but on Macs with an M3 or later it is used.
 
 The sky, the clouds, the weather and the way characters bend come from Matthew A Motsinger's TorquePhoton engine. [SOURCES.md](SOURCES.md) lists what came from where.
 
@@ -12,8 +12,8 @@ The sky, the clouds, the weather and the way characters bend come from Matthew A
 | [2_weather.bas](2_weather.bas) | A village in rain, snow and lightning | `1` to `4`: clear, overcast, rain, snow, `N`: season, `T`: an hour on, Space: ray or path tracing |
 | [3_rays.bas](3_rays.bas) | Glass, metal and lamps | Space: ray or path tracing, `T`: time, `F`: denoiser, `1` `2`: full or half size, `P`: save a picture |
 | [4_character.bas](4_character.bas) | Characters which walk, run, wave and dance, moved by compute shaders | `1` to `5`: clip, Space: stop, `M`: ray or path tracing, `C`: graphics card or processor, `B`: matrices or dual quaternions, `H`: ray tracing hardware, `F`: 60 or as many pictures as possible, `T`: time, `P`: save a picture |
-| [5_terrain.bas](5_terrain.bas) | An editor for landscapes, and the seasons going over them | The mouse, `C`: weather cycle on or off, `G`: walk, Space: ray or path tracing, Ctrl+Z, Ctrl+Y: undo, redo, F1: hide the controls, F5, F9: save, open, `P`: save a picture |
-| [6_walk.bas](6_walk.bas) | A saved landscape from inside: walk, jump, swim, slide over frozen lakes, or fly | The mouse looks around, Tab: free the mouse, Space: jump or fly up, `F`: fly or walk, mouse wheel: how fast to fly, right button: look closer, `C`: weather cycle on or off, `1` to `4`: season, `R`: rain or snow, `T`: half an hour on, `M`: ray or path tracing, F9: open another world, F1: hide the text, `P`: save a picture |
+| [5_terrain.bas](5_terrain.bas) | An editor for landscapes, for the robots, carts, doors, keys and lifts in them, and the seasons going over them | The mouse, `C`: weather cycle on or off, `L`: let the robots and carts live, `G`: walk, Space: ray or path tracing, Ctrl+Z, Ctrl+Y: undo, redo, F1: hide the controls, F5, F9: save, open, `P`: save a picture |
+| [6_walk.bas](6_walk.bas) | A saved landscape from inside: walk, jump, swim, slide over frozen lakes, drive a cart, get away from robots, or fly | The mouse looks around, Tab: free the mouse, Space: jump or fly up, `F`: fly or walk, mouse wheel: how fast to fly, right button: look closer, `E`: into a cart and out, `C`: weather cycle on or off, `1` to `4`: season, `R`: rain or snow, `T`: half an hour on, `M`: ray or path tracing, F9: open another world, F1: hide the text, `P`: save a picture |
 
 Start `4_character` with the name of a model to see that instead, for example `4_character soldier.glb`, and `5_terrain` or `6_walk` with the name of a saved world. Without a name, `6_walk` asks which world to open; cancel that to see the valley which `5_terrain` starts with.
 
@@ -68,7 +68,7 @@ Lengths are metres. x is east, y is north and z is up. Colors and roughness go f
 | `phBuild` | Shows the scene. Nothing changes before this |
 | `phClear` | Removes everything, to make a new scene |
 
-`phTouch&(x, y, z, r, nx, ny, nz, deep)` tells if something of the scene is within `r` of a place. Then `nx`, `ny`, `nz` points away from it, and `deep` is how far to go that way until it's only touched. This keeps a camera or a player out of walls, as [6_walk.bas](6_walk.bas) does with three balls, one above the other. Characters and leaves are not in the way.
+`phTouch&(x, y, z, r, nx, ny, nz, deep)` tells if something of the scene is within `r` of a place. Then `nx`, `ny`, `nz` points away from it, and `deep` is how far to go that way until it's only touched. This keeps a camera or a player out of walls, as [6_walk.bas](6_walk.bas) does with three balls, one above the other. Characters, movers and leaves are not in the way.
 
 ## Models and characters
 
@@ -77,9 +77,10 @@ Include `models.bi` in place of `photon.bi`, and `models.bm` in place of `photon
 | Command | What it does |
 |---|---|
 | `model = phModel&(file$)` | Reads a model. Is 0 if it can't, and `phError$` says why |
-| `phSizeFor(model, tall)` | The size which makes it that many metres tall |
+| `model = phModelFrom&(data$, kind$)` | The same from memory, for example `phModelFrom&(_EMBEDDED$("hero"), "glb")` |
+| `phSizeFor(model, metres)` | The size which makes it that many metres tall |
 | `phMesh model, x, y, z, turned, size` | Puts it into the scene, where it stands still |
-| `who = phCharacter&(model, x, y, z, turned, size)` | Puts it into the scene as a character which can move, up to 16 |
+| `who = phCharacter&(model, x, y, z, turned, size)` | Puts it into the scene as a character which can move, up to 32 |
 | `phPlace who, x, y, z, turned` | Moves a character. `turned` 0 looks south, 90 west |
 | `phPlay who, clip, seconds` | Shows it at a moment of a clip, which starts over at its end. -1 is how it was made |
 | `phMixIn who, clip, seconds, share` | After `phPlay`: mixes a second clip in, to go softly from one to the next |
@@ -114,6 +115,33 @@ Make a tree once and put it into the scene a thousand times:
 
 They show with the next `phBuild`. Copies are quick to change: `phBuild` takes about 0.05 seconds for 700 copies with 35,000 triangles and balls.
 
+## Things which move
+
+With `models.bi`, an object can also move without a new `phBuild`. A cart is five of them, its body and four wheels:
+
+| Command | What it does |
+|---|---|
+| `m = phMover&(o, x, y, z, turned, size)` | Puts an object into the scene as something which can move. It can't have balls in it |
+| `phMoveTo m, x, y, z, turned, pitch, roll, size` | Moves it. `turned` 0 looks north, 90 east; `pitch` lifts its front, `roll` lowers its right side |
+| `phMoveOn m, other, x, y, z, turned, pitch, roll, size` | The same, but on another one: a wheel on its cart, a wing on its bird. Move that one first |
+| `phMoversApart` | The next ones get a box of their own to be found by. For those which are always far from the others |
+| `phActorsNone` | Takes all movers and characters away, to put others in. What stands still remains |
+
+```vb
+red = phMaterial&(.8, .1, .1, .3, 0)
+door = phObject&
+phBox 0, 0, 1, 1, .1, 2, 0, red
+phObjectEnd
+m = phMover&(door, 0, 6, 0, 0, 1)
+phBuild
+DO
+    phMoveTo m, 0, 6, 1 + SIN(TIMER(.001)), 0, 0, 0, 1
+    _DISPLAY
+LOOP WHILE phRunning
+```
+
+All movers between two characters count as one of the 32, however many they are.
+
 ## Terrain
 
 Include `terrain.bi` in place of `photon.bi`, and `terrain.bm` in place of `photon.bm`. The ground is made of hills from noise, with shapes laid over them. It has a point every half metre in a square of 512 x 512 metres around 0, 0, which you can change. Around it are coarse hills to the horizon.
@@ -145,6 +173,18 @@ After changing `land.height`, `land.size` (metres from hill to hill), `land.seed
 
 [worlds.bi](worlds.bi) and [worlds.bm](worlds.bm) have what `5_terrain.bas` and `6_walk.bas` share: the trees, rocks and houses, the weather cycle, and worlds as text. A program which includes them can open a saved world with `makeKits` and then `worldFrom _READFILE$("my.world")`.
 
+### Footprints, wheel marks and rings
+
+| Command | What it does |
+|---|---|
+| `phFootprint x, y, turned, side, size, robot` | A foot comes down. `side` is -1 for the left and 1 for the right one, `size` 1 a person's, `robot` not 0 a robot's |
+| `phWheelMark x0, y0, x1, y1, wide, rolled` | A wheel rolled from one place to the next. `rolled` is how far it had come before |
+| `phRing x, y, strong` | A ring spreads on the water |
+| `phMarksIn&(x, y)` | What marks would be in there: 0 nothing, 1 wet ground, 2 snow, 3 dry ground |
+| `phMarksNone` | Takes all marks away |
+
+In snow they are dents which last four minutes, or half a minute while it snows. On wet roads and beaches they go as the ground dries, on dry ones they are faint, and grass takes none. There can be 768, then the oldest go.
+
 ### What the weather leaves behind
 
 Each square metre has its own snow, wetness and leaves, and they come and go with `ph.weather` and `ph.season`:
@@ -156,6 +196,50 @@ Each square metre has its own snow, wetness and leaves, and they come and go wit
 - **Water** freezes from its shores, and then snow lies on the ice.
 
 `ph.snowTime`, `land.meltTime`, `land.dryTime` and `land.iceTime` are how many seconds these take. `land.warmth`, `land.snow`, `land.wet`, `land.leaves` and `land.ice` tell how things are. The trees of [5_terrain.bas](5_terrain.bas) lose their leaves by being put again as an object with fewer.
+
+## Robots, carts, doors, keys, lifts, birds and fish
+
+Include `life.bi` in place of `terrain.bi`, and `life.bm` in place of `terrain.bm`. This has the models and the terrain, too. `worlds.bi` includes it.
+
+```vb
+DIM SHARED you AS phYouType
+phTerrain
+phLifeKits
+i = phAddBeing&(PH_ROBOT, 10, 40, 180, 1): phAddWay i, 30, 40
+i = phAddBeing&(PH_CART, 0, 5, 0, 1)
+phPutLife
+phBuild
+phLifeStart you
+last = TIMER(.001)
+DO
+    now = TIMER(.001)
+    phLifeStep now - last, you, -1
+    last = now
+    _DISPLAY
+LOOP WHILE phRunning
+```
+
+| Command | What it does |
+|---|---|
+| `phLifeKits` | Makes what they look like. Once, or again after `phClear` |
+| `i = phAddBeing&(kind, x, y, turned, size)` | Adds one: `PH_ROBOT`, `PH_CART`, `PH_DOOR`, `PH_KEY` or `PH_LIFT` |
+| `phAddWay i, x, y` | Adds a point to its way, up to 12 |
+| `phRemoveBeing i` | Takes it away. The ones after it move down by one |
+| `phPutLife` | Puts them into the scene. Before `phBuild`, and after `phPutNone` if you call that |
+| `phLifeStart you` | All begin where they were put, and you have five hearts and no keys |
+| `phLifeStep seconds, you, going` | Lets them live on. For each picture. With `going` 0 only birds and fish do |
+| `phUseCart you`, `phDriveView you, seconds` | Into the nearest cart or out, and the camera behind it |
+| `phYourSteps you, seconds, looks` | Leaves your footprints |
+| `phBlocked&(x, y, z, r, nx, ny, nz, deep, but)` | As `phTouch&`, for doors, lifts and carts |
+
+`you` is a `phYouType`: where you are, how fast, your hearts and keys. Set `you.here` to -1, or nobody is there for them. [6_walk.bas](6_walk.bas) shows all of it together. `phBeing(i)` has what each one is like, and `phLive(i)` where it is and what it does now. `phWild` turns birds and fish on and off.
+
+- **Robots** (up to 30) stand guard or walk their way there and back. One which sees you within `.a` metres comes after you with `.b` metres a second and goes around what's in the way. It goes back when you got away or it has come too far, and doesn't look until it's there. Within reach it takes a heart. Jump onto its head to knock it out, or run into it with a cart. After `.c` seconds it's back, with 0 never.
+- **Carts** drive their way round and round with up to `.a` metres a second. They brake for you, for each other and for deep water, and wait where you leave them. Without a way they are parked. They steer like a car, lean with the ground, and are slower in water.
+- **Doors** go up while you are near them. With `.a` from 1 to 4 they need the brass, red, blue or green key.
+- **Keys** have the same numbers. You keep a key, and it opens all of its doors.
+- **Lifts** go up `.a` metres in `.b` seconds, wait `.c` seconds and come back. With a point as their way they go there, too. They take you along.
+- **Birds** circle in flocks by day, fewer of them in winter and below clouds, and none in rain and by night. **Fish** jump out of deep water near the camera, but not when it's frozen.
 
 ## Settings
 
@@ -198,12 +282,12 @@ Pictures a second on an M5 MacBook with `4_character.bas`, 48,279 triangles and 
 
 Of each full size picture, tracing takes 6 ms with ray tracing and 12 ms with path tracing. The sky, the clouds, the denoiser and the last pass take the rest, whatever the mode.
 
-`5_terrain.bas` as it starts, about 35,000 triangles and balls, `ph.fps` at 200. The PC traces 960x540, the MacBook 1280x720:
+`5_terrain.bas` as it starts, about 41,000 triangles and balls, `ph.fps` at 200. The PC traces 960x540, the MacBook 1280x720:
 
 | | Summer | Deep snow | Snow, path tracing |
 |---|---|---|---|
-| PC, a shader | 110 | 69 | 58 |
-| M5 MacBook, ray tracing hardware | 69 | 64 | 59 |
+| PC, a shader | 104 | 70 | 57 |
+| M5 MacBook, ray tracing hardware | 66 | 62 | 58 |
 
 With ray tracing hardware the ground is triangles in the hardware's tree, too. The graphics card makes them from the heights, in 64 pieces, and fits only those pieces again which you or the weather have changed. That takes about 230 MB more memory. In a shader, rays go over the heights themselves.
 
@@ -211,10 +295,11 @@ With ray tracing hardware the ground is triangles in the hardware's tree, too. T
 
 - The sun shines straight through glass, without its color or bright spots. The light of lamps is bent by glass, but only with path tracing.
 - Things which glow through `phGlow` light others only with bounces, which is noisy when they are small. Use `phLampBall` for lamps.
-- Only characters move by themselves. Copies can be put again, and moving anything else means `phClear` and a new scene. `phBuild` takes about 0.02 seconds for 1,000 things and 2 seconds for 100,000.
+- Only characters and movers move by themselves. Copies can be put again, and moving anything else means `phClear` and a new scene. `phBuild` takes about 0.02 seconds for 1,000 things and 2 seconds for 100,000.
 - Rain and snow are drawn in front of the scene, so mirrors don't show them, and they also fall below roofs.
 - There are no textures on materials, only the checkerboard. A model takes its colors from its picture at each corner, so fine patterns get lost.
 - There is one landscape, without caves or overhangs. Only its middle, 512 x 512 metres, can be changed, and the snow outside of it is coarse.
 - Rain which runs off the hills doesn't fill rivers or lakes.
 - Faces which change shape (morph targets) are not read, and a model's see-through parts are solid.
-- While characters move, path tracing can't gather light for long, so it's rougher than for a still scene.
+- Robots find their way around a tree or a corner by trying, so walls can keep them out for good. They make no sounds, and neither does anything else.
+- While characters or movers move within 50 metres of the camera, path tracing can't gather light for long, so it's rougher than for a still scene.

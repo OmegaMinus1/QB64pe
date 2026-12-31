@@ -25,6 +25,7 @@ SUB phTerrain
     END IF
     phSettle 0
     FOR i = 0 TO phShapes - 1: phShapeBox i: NEXT
+    phMarksNone
     phLandMake -1, 0, 0, PHL_F - 1, PHL_F - 1
     phLandMake 0, 0, 0, PHL_N - 1, PHL_N - 1
     phLandOn = -1
@@ -311,7 +312,11 @@ SUB phShapeBox (i AS LONG) 'the square it changes
 END SUB
 
 SUB phLandRegion (x0 AS SINGLE, y0 AS SINGLE, x1 AS SINGLE, y1 AS SINGLE)
+    DIM i AS LONG
     IF x1 < x0 THEN EXIT SUB
+    FOR i = 0 TO phMarks - 1
+        IF phMark(i).x > x0 AND phMark(i).x < x1 AND phMark(i).y > y0 AND phMark(i).y < y1 THEN phMark(i).age = 1: phMarksNew = -1
+    NEXT
     phLandMake -1, INT(x0 / PHL_FARCELL) + PHL_F / 2, INT(y0 / PHL_FARCELL) + PHL_F / 2, INT(x1 / PHL_FARCELL) + PHL_F / 2 + 1, INT(y1 / PHL_FARCELL) + PHL_F / 2 + 1
     phLandMake 0, INT(x0 / PHL_CELL) + PHL_N / 2, INT(y0 / PHL_CELL) + PHL_N / 2, INT(x1 / PHL_CELL) + PHL_N / 2 + 1, INT(y1 / PHL_CELL) + PHL_N / 2 + 1
 END SUB
@@ -601,6 +606,147 @@ SUB phLandMark (from AS LONG, count AS LONG) 'what the graphics card has to be g
     $CHECKING:ON
 END SUB
 
+'=== Footprints, wheel marks and rings on the water ==============================
+'As FOOT.BI of the BASV World Builder has them: in snow a dent which lasts four minutes, or half a minute while it snows;
+'on wet bare ground one which goes as it dries; on dry bare ground a faint one. None in grass, which springs back.
+
+'What a mark would be in at a place: 0 nothing, 1 wet ground, 2 snow, 3 dry ground.
+FUNCTION phMarksIn& (x AS SINGLE, y AS SINGLE)
+    IF phLandOn = 0 OR ABS(x) > 255 OR ABS(y) > 255 THEN EXIT FUNCTION
+    IF phSteep(x, y) > 50 THEN EXIT FUNCTION
+    IF phWaterAt(x, y) > phFloor(x, y) THEN EXIT FUNCTION
+    IF phSnowAt(x, y) > .4 THEN phMarksIn& = 2: EXIT FUNCTION
+    IF phBareAt(x, y) < .55 THEN
+        IF land.seaOn = 0 THEN EXIT FUNCTION
+        IF phHeight(x, y) - land.sea > 1.2 THEN EXIT FUNCTION 'no beach
+    END IF
+    phMarksIn& = 3
+    IF phLandData((PHL_COVER + _CLAMP(CLNG(y) + PHL_C \ 2, 0, PHL_C - 1) * PHL_C + _CLAMP(CLNG(x) + PHL_C \ 2, 0, PHL_C - 1)) * 4 + 2) > .15 THEN phMarksIn& = 1
+END FUNCTION
+
+'A foot comes down at x, y and points to turned. side: -1 the left one, 1 the right one. size: 1 is a person's.
+'robot: it has robot's feet.
+SUB phFootprint (x AS SINGLE, y AS SINGLE, turned AS SINGLE, side AS LONG, size AS SINGLE, robot AS LONG)
+    DIM k AS LONG
+    k = phMarksIn&(x, y): IF k = 0 THEN EXIT SUB
+    IF robot THEN phMarkAdd x, y, SIN(_D2R(turned)), COS(_D2R(turned)), .085 * size, .13 * size, 2, k, 0 ELSE phMarkAdd x, y, SIN(_D2R(turned)), COS(_D2R(turned)), .072 * size * side, .16 * size, 0, k, 0
+END SUB
+
+'A wheel so wide rolled from one place to the next, .3 to 1 metre. rolled: how far it has come before, so its pattern goes on.
+SUB phWheelMark (x0 AS SINGLE, y0 AS SINGLE, x1 AS SINGLE, y1 AS SINGLE, broad AS SINGLE, rolled AS SINGLE)
+    DIM k AS LONG, l AS SINGLE
+    l = SQR((x1 - x0) ^ 2 + (y1 - y0) ^ 2): IF l < .05 THEN EXIT SUB
+    k = phMarksIn&((x0 + x1) / 2, (y0 + y1) / 2): IF k = 0 THEN EXIT SUB
+    'a little longer, so there is no gap in a bend
+    phMarkAdd (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / l, (y1 - y0) / l, broad / 2, l / 2 + broad * .15, 1, k, rolled + l / 2
+END SUB
+
+SUB phMarkAdd (x AS SINGLE, y AS SINGLE, ux AS SINGLE, uy AS SINGLE, w AS SINGLE, l AS SINGLE, shape AS LONG, kind AS LONG, along AS SINGLE)
+    $CHECKING:OFF
+    phMark(phMarkNext).x = x: phMark(phMarkNext).y = y: phMark(phMarkNext).ux = ux: phMark(phMarkNext).uy = uy
+    phMark(phMarkNext).w = w: phMark(phMarkNext).l = l: phMark(phMarkNext).shape = shape: phMark(phMarkNext).kind = kind
+    phMark(phMarkNext).along = along: phMark(phMarkNext).age = 0
+    phMarks = _MAX(phMarks, phMarkNext + 1): phMarkNext = (phMarkNext + 1) MOD (UBOUND(phMark) + 1) 'the oldest go
+    phMarksNew = -1
+    $CHECKING:ON
+END SUB
+
+'Takes all of them away.
+SUB phMarksNone
+    IF phMarks THEN phMarksNew = -1
+    phMarks = 0: phMarkNext = 0
+END SUB
+
+'A ring which spreads on the water, 1 for that of a jumping fish.
+SUB phRing (x AS SINGLE, y AS SINGLE, strong AS SINGLE)
+    DIM k AS LONG
+    IF phLandOn = 0 THEN EXIT SUB
+    $CHECKING:OFF
+    k = (PHL_MARKS + phRingNext) * 4
+    phLandData(k) = x: phLandData(k + 1) = y: phLandData(k + 2) = phSeconds: phLandData(k + 3) = strong
+    phRingNext = (phRingNext + 1) AND 7
+    phLandMark PHL_MARKS, 8
+    $CHECKING:ON
+END SUB
+
+'Lets the marks fade, and hands the graphics card those which there are, sorted into squares of a metre. A square's list
+'has all marks which reach into it, so for each place only a few have to be looked at.
+SUB phMarksStep (dt AS SINGLE, precip AS SINGLE)
+    DIM AS LONG i, k, a, b, c, d, u, v, at, used, last
+    DIM AS SINGLE f, f2, r
+    phMarksWait = phMarksWait - dt
+    IF ABS(ph.season - phMarksSeason) > .05 THEN phMarksNone 'another season at once
+    phMarksSeason = ph.season
+    IF phMarksNew = 0 AND (phMarksWait > 0 OR phMarks = 0) THEN EXIT SUB
+    $CHECKING:OFF
+    IF phMarksWait <= 0 THEN
+        FOR i = 0 TO phMarks - 1
+            IF phMark(i).age >= 1 THEN _CONTINUE
+            k = (PHL_COVER + _CLAMP(CLNG(phMark(i).y) + PHL_C \ 2, 0, PHL_C - 1) * PHL_C + _CLAMP(CLNG(phMark(i).x) + PHL_C \ 2, 0, PHL_C - 1)) * 4
+            SELECT CASE phMark(i).kind
+                CASE 2
+                    f = 240: IF precip > .1 AND ph.snow + phLandData(k) > .4 THEN f = 30 / precip
+                    IF phLandData(k) < .3 THEN f = 4 'the snow has melted
+                CASE 1: f = 60: IF phLandData(k + 2) < .1 THEN f = 8
+                CASE ELSE: f = 90: IF phLandData(k + 2) > .15 THEN f = 10
+            END SELECT
+            IF phMark(i).kind <> 2 AND phLandData(k) > .3 THEN f = 4 'snow over it
+            phMark(i).age = phMark(i).age + .25 / f
+            IF ABS(phMarkShown(i) - phMark(i).shown) > .07 THEN phMarksNew = -1
+        NEXT
+        phMarksWait = .25
+    END IF
+    IF phMarksNew = 0 THEN EXIT SUB
+    phMarksNew = 0
+
+    'how many in each square, where its list begins, and then the lists
+    at = PHL_MARKS + 8
+    FOR i = 0 TO PHL_MARKSIDE * PHL_MARKSIDE - 1: phMarkHead(i) = 0: NEXT
+    FOR last = 0 TO 1
+        FOR i = phMarks - 1 TO 0 STEP -1
+            phMark(i).shown = phMarkShown(i)
+            IF phMark(i).shown <= 0 THEN _CONTINUE
+            r = 1.6: IF phMark(i).shape = 1 THEN r = 1.05 'the ground is pushed up around it
+            f = ABS(phMark(i).w) * 1.6 * ABS(phMark(i).uy) + phMark(i).l * r * ABS(phMark(i).ux): f2 = ABS(phMark(i).w) * 1.6 * ABS(phMark(i).ux) + phMark(i).l * r * ABS(phMark(i).uy)
+            a = INT(phMark(i).x - f): b = INT(phMark(i).x + f): c = INT(phMark(i).y - f2): d = INT(phMark(i).y + f2)
+            IF last = 0 AND used + (b - a + 1) * (d - c + 1) > PHL_MARKMOST THEN phMark(i).age = 1: phMark(i).shown = 0: _CONTINUE
+            FOR v = c TO d
+                FOR u = a TO b
+                    k = (v AND PHL_MARKSIDE - 1) * PHL_MARKSIDE + (u AND PHL_MARKSIDE - 1)
+                    IF last = 0 THEN
+                        phMarkHead(k) = phMarkHead(k) + 1: used = used + 1
+                    ELSE
+                        phMarkPut at + PHL_MARKSIDE * PHL_MARKSIDE + phMarkHead(k) * 2, i
+                        phMarkHead(k) = phMarkHead(k) + 1
+                    END IF
+                NEXT
+            NEXT
+        NEXT
+        IF last = 0 THEN
+            k = 0
+            FOR i = 0 TO PHL_MARKSIDE * PHL_MARKSIDE - 1
+                phLandData((at + i) * 4) = k: phLandData((at + i) * 4 + 1) = phMarkHead(i)
+                a = phMarkHead(i): phMarkHead(i) = k: k = k + a
+            NEXT
+        END IF
+    NEXT
+    phLandMark at, PHL_MARKSIDE * PHL_MARKSIDE + used * 2
+    phMarksUsed = -1
+    $CHECKING:ON
+END SUB
+FUNCTION phMarkShown (i AS LONG) 'the last third of its time it fades
+    phMarkShown = _CLAMP((1 - phMark(i).age) * 3, 0, 1)
+END FUNCTION
+SUB phMarkPut (at AS LONG, i AS LONG)
+    DIM k AS LONG, p AS SINGLE
+    $CHECKING:OFF
+    k = at * 4: p = phMark(i).along / .120831: p = p - INT(p)
+    phLandData(k) = phMark(i).x: phLandData(k + 1) = phMark(i).y: phLandData(k + 2) = phMark(i).ux: phLandData(k + 3) = phMark(i).uy
+    phLandData(k + 4) = phMark(i).w: phLandData(k + 5) = phMark(i).l: phLandData(k + 6) = phMark(i).shown
+    phLandData(k + 7) = phMark(i).shape + 4 * phMark(i).kind + p * .99
+    $CHECKING:ON
+END SUB
+
 '=== Weather leaves its marks ===================================================
 
 'Degrees at height 0 by the season, from 22 in summer to -4 in winter.
@@ -821,6 +967,7 @@ SUB phLandStep (dt AS SINGLE, precip AS SINGLE, sunX AS SINGLE, sunY AS SINGLE, 
     phLandWeather rows, 3, precip, sunX, sunY, sunZ
 
     phLandFreeze dt, precip
+    phMarksStep dt, precip
     ph.snowLying = _MIN(land.snow, 1): ph.wetness = land.wet
 END SUB
 

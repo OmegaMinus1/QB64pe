@@ -640,7 +640,8 @@ void main()
    vec4 oldAlbedo = vec4(0.0);
    if (historyCap > 0.0)
    {
-      if (cameraStill != 0 && sceneMoves == 0)
+      // If only birds and the like move (2), all goes on gathering but where one of them is, or was
+      if (cameraStill != 0 && (sceneMoves == 0 || (sceneMoves == 2 && !isMover && fract(texelFetch(oldAccumTex, at, 0).w) < 0.1)))
       {
          old = texelFetch(oldAccumTex, at, 0);
          oldAlbedo = texelFetch(oldAlbedoTex, at, 0);
@@ -671,13 +672,13 @@ void main()
                oldAlbedo += was * w;
                sum += w;
             }
-            if (sum > 0.05) { old /= sum; oldAlbedo /= sum; }
+            if (sum > 0.05) { old /= sum; old.w += 0.01; oldAlbedo /= sum; }
             else old = vec4(0.0);
          }
       }
    }
-   float n = min(old.w, historyCap), now = float(samplesPerFrame);
-   outAccum = vec4((old.rgb * n + light * now) / (n + now), n + now);
+   float n = min(floor(old.w), historyCap), now = float(samplesPerFrame);
+   outAccum = vec4((old.rgb * n + light * now) / (n + now), n + now + (isMover ? 0.25 : 0.0));
    outAlbedo = (oldAlbedo * n + albedo * now) / (n + now);
    outGuide = guide;
 }

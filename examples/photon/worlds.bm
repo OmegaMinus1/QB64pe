@@ -1,4 +1,4 @@
-'The worlds of 5_terrain.bas and 6_walk.bas: include this at the very end, in place of terrain.bm. See worlds.bi.
+'The worlds of 5_terrain.bas and 6_walk.bas: include this at the very end, in place of life.bm. See worlds.bi.
 '
 'Copyright (c) 2026 Matthew A Motsinger. MIT License, see SOURCES.md.
 $INCLUDEONCE
@@ -44,6 +44,7 @@ SUB putPlants
             putOne what, x, y, chance(i, what * 7 + 4) * 360, s, i
         NEXT
     NEXT
+    phPutLife
     phBuild
     plantsMoved = 0
     plantsTook = TIMER(.001) - plantsAt: plantsAt = TIMER(.001)
@@ -52,7 +53,7 @@ END SUB
 SUB putOne (what AS LONG, x AS SINGLE, y AS SINGLE, turned AS SINGLE, size AS SINGLE, i AS LONG)
     DIM AS LONG form
     IF what = BROADLEAF THEN form = leafLoss&(i) ELSE IF what <= STONE THEN form = i MOD 3
-    phPut kit(what, form), x, y, phHeight(x, y), turned, size
+    phPut kit(what, form), x, y, phHeight(x, y), turned, size 'a wall goes deep enough for slopes
 END SUB
 
 'How many leaves tree i still has: 0 all to 3 none. They fall in late autumn, not from all trees at once, and come back in spring.
@@ -115,7 +116,7 @@ END FUNCTION
 
 'Makes the things of plantName$. Call it once, before there is a world.
 SUB makeKits
-    DIM AS LONG bark, dark, green(2), needles, gray, wall, i, j, k, form, glass, roof, frame, ember
+    DIM AS LONG bark, dark, green(2), needles, gray, plaster, i, j, k, form, glass, roof, frame, ember, stony, cap
     DIM AS SINGLE a, h, r, x, y, z, u
     RANDOMIZE USING 11
     bark = phMaterial&(.38, .29, .21, .9, 0): dark = phMaterial&(.27, .2, .15, .9, 0)
@@ -157,18 +158,18 @@ SUB makeKits
         phObjectEnd
     NEXT
 
-    wall = phMaterial&(.84, .77, .66, .9, 0): roof = phMaterial&(.42, .2, .15, .75, 0): frame = phMaterial&(.3, .21, .14, .6, 0)
+    plaster = phMaterial&(.84, .77, .66, .9, 0): roof = phMaterial&(.42, .2, .15, .75, 0): frame = phMaterial&(.3, .21, .14, .6, 0)
     glass = phMaterial&(.05, .07, .1, .03, 0): phGlow glass, .4, .27, .11
     kit(HOUSE, 0) = phObject&
     DIM AS SINGLE px(5), py(5), pz(5)
-    phBox 0, 0, .6, 6, 5, 5.2, 0, wall
+    phBox 0, 0, .6, 6, 5, 5.2, 0, plaster
     FOR i = 0 TO 5
         px(i) = 3.6 * (2 * (i \ 3) - 1): py(i) = ((i MOD 3) - 1) * 3.2: pz(i) = 2.95: IF i MOD 3 = 1 THEN pz(i) = 5.6
     NEXT
     phFour px(), py(), pz(), 0, 1, 4, 3, roof
     phFour px(), py(), pz(), 1, 2, 5, 4, roof
-    phTriangle -3, -2.5, 3.2, -3, 0, 5.3, -3, 2.5, 3.2, wall
-    phTriangle 3, -2.5, 3.2, 3, 2.5, 3.2, 3, 0, 5.3, wall
+    phTriangle -3, -2.5, 3.2, -3, 0, 5.3, -3, 2.5, 3.2, plaster
+    phTriangle 3, -2.5, 3.2, 3, 2.5, 3.2, 3, 0, 5.3, plaster
     FOR i = -1 TO 1
         FOR j = -1 TO 1 STEP 2
             IF i = 0 AND j = 1 THEN
@@ -181,6 +182,12 @@ SUB makeKits
         NEXT
     NEXT
     phBox 1.6, .6, 5.1, .7, .7, 1.8, 0, gray
+    phObjectEnd
+
+    stony = phMaterial&(.55, .53, .49, .9, 0): cap = phMaterial&(.33, .31, .29, .85, 0) 'as the gates of life.bm
+    kit(WALL, 0) = phObject&
+    phBox 0, 0, .7, 4, .4, 4, 0, stony
+    phBox 0, 0, 2.76, 4.1, .56, .12, 0, cap
     phObjectEnd
 
     kit(LANTERN, 0) = phObject&
@@ -196,6 +203,8 @@ SUB makeKits
     FOR i = 0 TO 4: a = i * 1.2566 + .6: phBall COS(a) * .22, SIN(a) * .22, .1, .11, ember: NEXT
     phLampBall 0, 0, .55, .2, 60, 24, 6
     phObjectEnd
+
+    phLifeKits
 END SUB
 
 'A round piece of wood, thinner at one end. With r2 = 0 it's a cone.
@@ -258,6 +267,12 @@ FUNCTION worldText$
     FOR i = 0 TO plants - 1
         t$ = t$ + "put" + num$(plant(i).what) + num$(plant(i).x) + num$(plant(i).y) + num$(plant(i).turned) + num$(plant(i).size) + n$
     NEXT
+    FOR i = 0 TO phBeings - 1
+        t$ = t$ + "being" + num$(phBeing(i).kind) + num$(phBeing(i).x) + num$(phBeing(i).y) + num$(phBeing(i).turned) + num$(phBeing(i).size)
+        t$ = t$ + num$(phBeing(i).a) + num$(phBeing(i).b) + num$(phBeing(i).c)
+        FOR k = i * PH_WAY TO i * PH_WAY + phBeing(i).points - 1: t$ = t$ + num$(phWayX(k)) + num$(phWayY(k)): NEXT
+        t$ = t$ + n$
+    NEXT
     worldText$ = t$
 END FUNCTION
 
@@ -269,7 +284,8 @@ END FUNCTION
 SUB worldFrom (t$)
     DIM AS LONG at, e, n, i, s
     DIM l$, word$, v(4000) AS SINGLE
-    phShapes = 0: phPoints = 0: plants = 0
+    phShapes = 0: phPoints = 0: plants = 0: phBeings = 0
+    phLifeNew = -1
     trees = 0: firs = 0: stones = 0
     at = 1
     DO WHILE at <= LEN(t$)
@@ -289,16 +305,23 @@ SUB worldFrom (t$)
                     s = phAddShape&(v(0), v(1), v(2), v(3), v(4))
                     FOR i = 5 TO n - 2 STEP 2: phAddPoint s, v(i), v(i + 1): NEXT
                 END IF
-            CASE "put": IF n >= 5 AND v(0) >= 0 AND v(0) <= CAMPFIRE THEN addPlant v(0), v(1), v(2), v(3), v(4)
+            CASE "put": IF n >= 5 AND v(0) >= 0 AND v(0) <= WALL THEN addPlant v(0), v(1), v(2), v(3), v(4)
+            CASE "being"
+                IF n >= 8 AND v(0) >= PH_ROBOT AND v(0) <= PH_LIFT THEN
+                    s = phAddBeing&(v(0), v(1), v(2), v(3), v(4))
+                    phBeing(s).a = v(5): phBeing(s).b = v(6): phBeing(s).c = v(7)
+                    FOR i = 8 TO n - 2 STEP 2: phAddWay s, v(i), v(i + 1): NEXT
+                END IF
         END SELECT
     LOOP
     phTerrain
+    FOR i = 0 TO phBeings - 1: phLifeReset i: NEXT
     putPlants
 END SUB
 
 'A valley with a village at a lake.
 SUB firstWorld
-    DIM t$, n$
+    DIM t$, n$, i AS LONG
     n$ = CHR$(10)
     t$ = "terrain 30 220 7 0 -6" + n$ + "grow 7 6 3" + n$
     t$ = t$ + "shape 1 90 110 80 30" + n$ + "shape 1 -150 90 60 18" + n$
@@ -309,6 +332,20 @@ SUB firstWorld
     t$ = t$ + "put 3 24 -14 80 1" + n$ + "put 3 50 -22 280 1" + n$ + "put 3 27 12 100 1.1" + n$ + "put 3 54 6 262 .95" + n$
     t$ = t$ + "put 4 33 -20 0 1" + n$ + "put 4 41 0 0 1" + n$ + "put 5 6 -8 0 1.2" + n$
     t$ = t$ + "put 0 14 -20 40 1.3" + n$ + "put 0 60 -8 10 1.2" + n$ + "put 1 18 22 0 1.2" + n$
+    'a cart which waits where the road begins, and one which goes up and down the road
+    t$ = t$ + "being 1 -3 -114 10 1 11 0 0" + n$
+    t$ = t$ + "being 1 9 -66 0 1 7 0 0 31 -30 39 4 58 27 70 34 72 42 64 42 53 28 36.5 6 28.5 -28 4 -68 -6 -106 -14 -108 -15 -101 -4 -92" + n$
+    'robots at the fire, at the lake and around the walls. The one at the lake guards a key
+    t$ = t$ + "being 0 9 -4 130 1 12 3.5 20" + n$
+    t$ = t$ + "being 0 14 30 270 1 14 3.8 20 20 48 8 66" + n$ + "being 3 16 40 0 1 2 0 0" + n$
+    t$ = t$ + "being 0 -32 -92 0 1 12 3.5 20 -32 -66" + n$
+    'walls with a locked gate, and in it a lift to look around from
+    t$ = t$ + "shape 2 -45 -80 26 .5" + n$ + "being 2 -37 -80 90 1 2 0 0" + n$ + "being 4 -46 -80 90 1 9 5 3" + n$
+    FOR i = 0 TO 3 'they are 4 metres long, and the gate is 2 metres wide
+        t$ = t$ + "put 6" + num$(-51 + i * 4) + " -85 0 1" + n$ + "put 6" + num$(-51 + i * 4) + " -75 0 1" + n$
+        IF i < 3 THEN t$ = t$ + "put 6 -53" + num$(-83 + i * 3) + " 90 1" + n$
+    NEXT
+    t$ = t$ + "put 6 -37 -83 90 1" + n$ + "put 6 -37 -77 90 1" + n$ + "put 4 -51 -83 0 1" + n$
     worldFrom t$
 END SUB
 
@@ -320,4 +357,4 @@ FUNCTION worldFile$ (f$)
     IF _FILEEXISTS(f$) THEN worldFile$ = f$ ELSE IF _FILEEXISTS(s$ + f$) THEN worldFile$ = s$ + f$
 END FUNCTION
 
-'$INCLUDE:'terrain.bm'
+'$INCLUDE:'life.bm'

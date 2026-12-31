@@ -5,6 +5,9 @@
 '
 'Houses, trees and rocks are in the way and can be climbed if they aren't too high. Lakes are for swimming, and once
 'they are frozen for sliding over them. Deep snow slows you down.
+'
+'Robots which see you come after you. Jump onto their heads, or run into them with a cart. Doors go up for you, locked
+'ones only when you have found their key, and lifts take you along.
 OPTION _EXPLICIT
 '$INCLUDE:'worlds.bi'
 
@@ -16,13 +19,7 @@ CONST SLOW = 4.5, FAST = 9 'metres a second on foot, and with Shift
 CONST FLOATS = 1.42 'how deep the feet are while swimming
 CONST TURNS = .08 'degrees for each step of the mouse
 CONST NODS = .02 'metres the head goes up and down with each step. 0 for none
-TYPE youType
-    x AS SINGLE: y AS SINGLE: z AS SINGLE 'where the feet are
-    vx AS SINGLE: vy AS SINGLE: vz AS SINGLE 'metres a second
-    eye AS SINGLE 'the height of the eyes, which follow softly
-    flying AS LONG: standing AS LONG: swimming AS LONG: onIce AS LONG
-END TYPE
-DIM SHARED you AS youType
+DIM SHARED you AS phYouType
 DIM SHARED AS SINGLE flySpeed
 DIM SHARED AS LONG hidden
 DIM SHARED status$
@@ -49,11 +46,18 @@ DO
     IF t < 0 OR t > .1 THEN t = .1
     keys
     look t
-    move t
+    IF you.drives THEN drive ELSE move t
     timeGoesOn
+    phLifeStep t, you, -1
+    IF you.drives THEN
+        phDriveView you, t
+    ELSE
+        phYourSteps you, t, ph.yaw
+        seeFrom t
+    END IF
     IF plantsMoved THEN putPlants
     CLS , 0
-    IF hidden = 0 THEN help
+    IF hidden = 0 THEN help: yours
     _DISPLAY
 LOOP WHILE phRunning
 SYSTEM
@@ -66,7 +70,8 @@ SUB keys
         k = _KEYHIT
         SELECT CASE k
             CASE 0: EXIT SUB
-            CASE ASC("f"), ASC("F"): you.flying = NOT you.flying: status$ = "": IF you.flying THEN you.vz = _MAX(you.vz, 3)
+            CASE ASC("f"), ASC("F"): IF you.drives = 0 THEN you.flying = NOT you.flying: status$ = "": IF you.flying THEN you.vz = _MAX(you.vz, 3)
+            CASE ASC("e"), ASC("E"): IF you.flying = 0 THEN phUseCart you
             CASE ASC("c"), ASC("C"): switchCycle
             CASE ASC("1") TO ASC("4"): yearGoes = 0: seasonNow k - ASC("1")
             CASE ASC("r"), ASC("R"): weatherChanges = 0: IF ph.weather > .5 THEN ph.weather = 0 ELSE ph.weather = 1
@@ -112,7 +117,6 @@ END SUB
 '=== Moving =====================================================================
 
 SUB move (t AS SINGLE)
-    STATIC AS SINGLE steps
     DIM AS SINGLE s, c, up, ahead, side, wx, wy, wz, speed, grip, l, h, water, deep, fell
     DIM AS LONG i, n, was, jumps
     ahead = (phKey("s") <> 0) - (phKey("w") <> 0): side = (phKey("a") <> 0) - (phKey("d") <> 0)
@@ -160,24 +164,37 @@ SUB move (t AS SINGLE)
         water = stayAbove(was, h)
     NEXT
     IF you.standing AND was = 0 AND fell < -5 THEN you.eye = you.eye + _MAX(fell * .03, -.5) 'the knees give way
+END SUB
 
-    'the eyes
+SUB drive 'the cart you are in
+    you.ahead = (phKey("s") <> 0) - (phKey("w") <> 0): you.aside = (phKey("a") <> 0) - (phKey("d") <> 0)
+END SUB
+
+'Puts the camera where the eyes are.
+SUB seeFrom (t AS SINGLE)
+    STATIC AS SINGLE steps
+    DIM AS SINGLE l, c
     ph.x = you.x: ph.y = you.y
     l = SQR(you.vx * you.vx + you.vy * you.vy)
     IF you.standing AND you.onIce = 0 AND l > 1 THEN steps = steps + t * (8.5 + l) ELSE steps = 0
     c = you.z + EYES: IF you.standing THEN c = c - ABS(SIN(steps * .5)) * NODS
     IF you.standing AND ABS(c - you.eye) < 1.2 THEN you.eye = you.eye + (c - you.eye) * (1 - EXP(-t * 22)) ELSE you.eye = c
-    ph.z = _MAX(you.eye, water + .15)
+    ph.z = _MAX(you.eye, phWaterAt(you.x, you.y) + .15)
 END SUB
 
-'Out of houses, trees and rocks. Three balls, one above the other, are as big as you are.
+'Out of houses, trees, rocks, carts and doors. Three balls, one above the other, are as big as you are.
 SUB stayOut
     DIM AS LONG again, i, hit
-    DIM AS SINGLE nx, ny, nz, deep, v, before
+    DIM AS SINGLE nx, ny, nz, deep, v, before, z
     FOR again = 1 TO 3
         hit = 0
-        FOR i = 0 TO 2
-            IF phTouch&(you.x, you.y, you.z + ROUND + i * (TALL / 2 - ROUND), ROUND, nx, ny, nz, deep) = 0 THEN _CONTINUE
+        FOR i = 0 TO 5
+            z = you.z + ROUND + (i \ 2) * (TALL / 2 - ROUND)
+            IF i AND 1 THEN 'what stands still, and what moves
+                IF phBlocked&(you.x, you.y, z, ROUND, nx, ny, nz, deep, -1) = 0 THEN _CONTINUE
+            ELSE
+                IF phTouch&(you.x, you.y, z, ROUND, nx, ny, nz, deep) = 0 THEN _CONTINUE
+            END IF
             hit = -1
             IF nz > .6 AND you.flying = 0 THEN 'one can stand on this
                 you.z = you.z + deep / nz: you.vz = _MAX(you.vz, 0): you.standing = -1: you.onIce = 0
@@ -267,6 +284,8 @@ SUB begin
     you.x = x: you.y = y: you.z = phFloor(x, y): you.vx = 0: you.vy = 0: you.vz = 0: you.eye = you.z + EYES
     you.standing = -1: you.swimming = 0: you.onIce = 0
     ph.x = x: ph.y = y: ph.z = you.eye: ph.pitch = 0: ph.fov = SIGHT
+    you.here = -1: you.flying = 0
+    phLifeStart you
 END SUB
 
 '=== What is written over the picture ===========================================
@@ -275,7 +294,7 @@ SUB help
     DIM s$, clock$
     IF _MOUSEDISABLED THEN s$ = "Mouse: look   Tab: free the mouse" ELSE s$ = "Click into the picture to look around"
     say 12, 10, s$
-    say 12, 28, "W A S D: move   Shift: faster   Space: jump, or fly up   F: fly or walk"
+    say 12, 28, "W A S D: move   Shift: faster   Space: jump, or fly up   F: fly or walk   E: into a cart and out"
     s$ = "C: weather cycle, now off": IF cycleOn& THEN s$ = "C: weather cycle, now on"
     say 12, 46, s$ + "   1 to 4: season   R: rain or snow   T: half an hour on"
     say 12, 64, "M: path tracing   F9: another world   P: picture   F1: hide this   Esc: end"
@@ -283,10 +302,49 @@ SUB help
     IF you.standing = 0 THEN s$ = "in the air"
     IF you.onIce THEN s$ = "on the ice"
     IF you.swimming THEN s$ = "swimming"
+    IF you.rides THEN s$ = "on a lift"
     IF you.flying THEN s$ = "flying, mouse wheel:" + STR$(CLNG(flySpeed)) + " m/s"
+    IF you.drives THEN s$ = "driving," + STR$(CLNG(ABS(phLive(you.drives - 1).v) * 3.6)) + " km/h"
     clock$ = LTRIM$(STR$(INT(ph.hour))) + ":" + RIGHT$("0" + LTRIM$(STR$(INT(ph.hour * 60) MOD 60)), 2)
     say 12, HIGH - 28, s$ + "    " + clock$ + "    " + seasonName$ + "   " + STR$(CLNG(phWarmth(ph.season) - land.colder * you.z)) + " degrees    " + status$
-    LINE (WIDE \ 2 - 1, HIGH \ 2 - 1)-(WIDE \ 2, HIGH \ 2), _RGBA32(255, 255, 255, 150), BF
+    IF you.drives = 0 THEN LINE (WIDE \ 2 - 1, HIGH \ 2 - 1)-(WIDE \ 2, HIGH \ 2), _RGBA32(255, 255, 255, 150), BF
+END SUB
+
+'The hearts, the keys, and what just happened.
+SUB yours
+    DIM AS LONG i, x
+    DIM s$, c AS _UNSIGNED LONG
+    FOR i = 0 TO PH_HEARTS - 1
+        c = _RGBA32(0, 0, 0, 110): IF i < you.hearts THEN c = _RGB32(225, 45, 50)
+        IF you.safe > 0 AND i < you.hearts AND you.safe * 6 - INT(you.safe * 6) > .5 THEN c = _RGB32(255, 190, 190)
+        heart WIDE - 30 - i * 26, 24, c
+    NEXT
+    x = WIDE - 34
+    FOR i = 1 TO 4
+        IF you.keys AND _SHL(1, i) THEN
+            c = _RGB32(224, 168, 60): IF i = 2 THEN c = _RGB32(216, 50, 40) ELSE IF i = 3 THEN c = _RGB32(60, 110, 230) ELSE IF i = 4 THEN c = _RGB32(50, 170, 70)
+            LINE (x, 44)-(x + 8, 52), c, B: LINE (x + 1, 45)-(x + 7, 51), c, B: LINE (x + 9, 47)-(x + 20, 49), c, BF: LINE (x + 14, 50)-(x + 15, 53), c, BF: LINE (x + 18, 50)-(x + 19, 54), c, BF
+            x = x - 30
+        END IF
+    NEXT
+    IF you.points THEN s$ = LTRIM$(STR$(you.points)) + " robots": IF you.points = 1 THEN s$ = "1 robot"
+    IF you.points THEN say WIDE - 20 - LEN(s$) * 8, 62, s$
+    s$ = "": IF phSaysFor > 0 THEN s$ = phSays$
+    IF LEN(s$) = 0 THEN IF phCartNear&(you) >= 0 THEN s$ = "E: get into the cart"
+    IF LEN(s$) THEN say WIDE \ 2 - LEN(s$) * 4, HIGH - 110, s$
+END SUB
+
+SUB heart (x AS LONG, y AS LONG, c AS _UNSIGNED LONG)
+    DIM AS LONG i, w
+    FOR i = -6 TO 9
+        w = 9 - i: IF i < 1 THEN w = 9
+        IF i < -2 THEN 'two round tops
+            w = SQR(20 - (i + 2) ^ 2)
+            LINE (x - 5 - w, y + i)-(x - 5 + w, y + i), c: LINE (x + 5 - w, y + i)-(x + 5 + w, y + i), c
+        ELSE
+            LINE (x - w, y + i)-(x + w, y + i), c
+        END IF
+    NEXT
 END SUB
 
 SUB say (x AS LONG, y AS LONG, s$)

@@ -103,6 +103,8 @@ TYPE phActorType 'a character, see models.bm
     clip AS LONG: seconds AS SINGLE: clip2 AS LONG: seconds2 AS SINGLE: mix AS SINGLE
     firstThing AS LONG: things AS LONG 'its triangles in phThing
     firstCorner AS LONG: firstInfluence AS LONG: firstBone AS LONG
+    rigid AS LONG 'not 0: a group of movers, the first of which is this one less 1
+    lean AS SINGLE 'degrees it has fallen over backward
 END TYPE
 TYPE phThingType 'a triangle or a ball
     ax AS SINGLE: ay AS SINGLE: az AS SINGLE: mat AS SINGLE
@@ -131,18 +133,19 @@ TYPE phMaterialType
     r2 AS SINGLE: g2 AS SINGLE: b2 AS SINGLE: checker AS SINGLE
     glass AS SINGLE: leafy AS SINGLE: pad1 AS SINGLE: pad2 AS SINGLE
 END TYPE
-REDIM SHARED phActor(15) AS phActorType, phWhich(0) AS LONG, phRefit(0) AS LONG, phLevel(0) AS LONG
+REDIM SHARED phActor(31) AS phActorType, phWhich(0) AS LONG, phRefit(0) AS LONG, phLevel(0) AS LONG
 REDIM SHARED phThing(255) AS phThingType, phSorted(0) AS phThingType, phNode(0) AS phNodeType
 REDIM SHARED phObThing(0) AS phThingType, phObNode(0) AS phNodeType, phObLamp(15) AS phLampType, phSpot(63) AS phSpotType
 DIM SHARED phKit(63) AS phKitType, phLoose(15) AS phLampType
 DIM SHARED AS LONG phObjects, phObThings, phObNodes, phObLamps, phCopies, phLooseLamps, phObFrom, phObFromLamp
 REDIM SHARED phLo(0, 2) AS SINGLE, phHi(0, 2) AS SINGLE, phMid(0, 2) AS SINGLE, phOrder(0) AS LONG, phMoves(0) AS LONG, phDeep(0) AS LONG 'for phSplit
-DIM SHARED phStack(191) AS LONG
+DIM SHARED phStack(255) AS LONG, phOrderOf(31) AS LONG
 DIM SHARED phMat(255) AS phMaterialType, phLamp(63) AS SINGLE, phLampLight(63) AS SINGLE
 DIM SHARED AS LONG phActing 'how many characters the drawn scene has
 DIM SHARED AS LONG phPictures 'how many were drawn
 DIM SHARED AS LONG phActors, phCorners, phInfluences, phBones, phMovers, phLevels, phThings, phNodes, phMats, phLamps, phGroundMat, phUpload, phSceneSerial, phGrab, phGrabW, phGrabH
 DIM SHARED AS SINGLE phLow, phHigh
+DIM SHARED phSeconds AS DOUBLE 'the shaders' clock
 REDIM SHARED phGrabbed(0) AS _UNSIGNED LONG
 CONST PH_METAL = &HFFFFFFFF~& 'phProgram while Metal traces
 DIM SHARED AS _UNSIGNED LONG phProgram

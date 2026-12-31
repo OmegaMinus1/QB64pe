@@ -56,12 +56,23 @@ DIM SHARED AS LONG phShapes, phPoints
 CONST PHL_N = 1024, PHL_CELL = .5 'points a side of the near grid, metres between them
 CONST PHL_F = 256, PHL_FARCELL = 16 'and of the far one
 CONST PHL_C = 512 'the near grid's snow is on every second point
-CONST PHL_FAR = 1048576, PHL_TOPS = 1114112, PHL_FARTOPS = 1201493, PHL_COVER = 1206954, PHL_FARCOVER = 1469098, PHL_ALL = 1534634
+CONST PHL_FAR = 1048576, PHL_TOPS = 1114112, PHL_FARTOPS = 1201493, PHL_COVER = 1206954, PHL_FARCOVER = 1469098, PHL_MARKS = 1534634, PHL_ALL = 1546930
+CONST PHL_MARKSIDE = 64, PHL_MARKMOST = 4096 'squares of a metre a side in which marks are looked for, and how many they hold together
 REDIM SHARED phLandData(0) AS SINGLE, phLandBase(0) AS SINGLE, phLandH(0) AS SINGLE
 REDIM SHARED AS SINGLE phRoof(0), phLeafFall(0), phFire(0) 'what is above the ground, leaves which come down, and warmth
 DIM SHARED phLandWhen(PHL_C + PHL_F) AS DOUBLE, phLandClock AS DOUBLE
 DIM SHARED phLandDirty(127, 1) AS LONG
 DIM SHARED AS LONG phLandOn, phLandDirties, phLandEdited, phLandMoving, phLandRow, phLandBusy
 DIM SHARED AS SINGLE phIceSnow, phLandRain, phPickGap
+TYPE phMarkType 'a footprint, or a piece of a wheel's rut
+    x AS SINGLE: y AS SINGLE: ux AS SINGLE: uy AS SINGLE 'its middle, and the way it points
+    w AS SINGLE: l AS SINGLE 'half as wide and half as long, in metres. w is below 0 for a left foot
+    shape AS LONG: kind AS LONG '0 a shoe, 1 a rut, 2 a robot's foot; 1 in wet ground, 2 in snow, 3 in dry ground
+    along AS SINGLE 'where a rut's pattern goes on
+    age AS SINGLE: shown AS SINGLE '0 new to 1 gone, and how much of it was drawn last
+END TYPE
+DIM SHARED phMark(767) AS phMarkType, phMarkHead(4095) AS LONG
+DIM SHARED AS LONG phMarks, phMarkNext, phMarksNew, phRingNext, phMarksUsed
+DIM SHARED AS SINGLE phMarksWait, phMarksSeason
 
 '$INCLUDE:'photon.bi'

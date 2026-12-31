@@ -3,6 +3,7 @@
 'It works like the World Builder of BASV: hills, lakes, roads and rivers are shapes laid over the ground, which can be
 'moved and changed at any time. Paint goes on top, and trees and houses stand on it wherever it goes.
 'Rain, snow, leaves and ice gather where they would: snow on hills first and not below roofs, leaves below trees.
+'On the page Life are robots which guard a place, carts, doors with their keys, and lifts. L lets them live.
 '
 'Start it with the name of a saved world to open that. 6_walk.bas walks around in them.
 OPTION _EXPLICIT
@@ -10,25 +11,28 @@ OPTION _EXPLICIT
 
 CONST WIDE = 1280, HIGH = 720, PANEL = 280
 CONST MIDDLE = -1, RIM = -2, TOP = -3 'handles of a shape. The points of a road or a river have their numbers
-DIM SHARED AS LONG page, chosen, handle, dragging, material, stamp, hidden, walking, stroke
+DIM SHARED AS LONG page, chosen, handle, dragging, material, stamp, hidden, walking, stroke, being, bringing, alive, walled
 DIM SHARED AS SINGLE brush, stampSize, lastX, lastY, listTop
 DIM SHARED AS LONG mx, my, oldMx, oldMy, mouse, mouse2, click, wheel, uiY, undos, redos
-DIM SHARED hot$, status$, undo$(40), redo$(40), kindName$(6), paintName$(6), plantName$(5)
+DIM SHARED hot$, status$, undo$(40), redo$(40), kindName$(6), paintName$(6), plantName$(6), beingName$(4)
 DIM k AS LONG, i AS LONG
+DIM nobody AS phYouType, now AS DOUBLE, last AS DOUBLE
 
 FOR i = 1 TO 6: READ kindName$(i): NEXT
 FOR i = 0 TO 6: READ paintName$(i): NEXT
-FOR i = 0 TO 5: READ plantName$(i): NEXT
+FOR i = 0 TO 6: READ plantName$(i): NEXT
+FOR i = 0 TO 4: READ beingName$(i): NEXT
 DATA hill,plateau,lake,road,river,paint
 DATA take away,grass,dirt,rock,gravel,sand,snow
-DATA leafy tree,fir,rock,house,lantern,campfire
+DATA leafy tree,fir,rock,house,lantern,campfire,wall
+DATA robot,cart,door,key,lift
 
 SCREEN _NEWIMAGE(WIDE, HIGH, 32)
 _TITLE "Photon: terrain"
 _GLRENDER _BEHIND
 _PRINTMODE _KEEPBACKGROUND
 
-brush = 4: stampSize = 1: material = PH_DIRT: chosen = -1
+brush = 4: stampSize = 1: material = PH_DIRT: chosen = -1: being = -1: bringing = -1
 makeKits
 IF LEN(COMMAND$(1)) THEN openWorld COMMAND$(1) ELSE firstWorld
 ph.x = -8: ph.y = -112: ph.z = phHeight(-8, -112) + 9: ph.yaw = 12: ph.pitch = -7: ph.fov = 60
@@ -45,6 +49,7 @@ DO
     IF mouse2 THEN ph.yaw = ph.yaw + (mx - oldMx) * .2: ph.pitch = _CLAMP(ph.pitch - (my - oldMy) * .2, -89, 89)
     IF walking THEN ph.z = phHeight(ph.x, ph.y) + 1.7 ELSE ph.z = _MAX(ph.z, phHeight(ph.x, ph.y) + .6)
     timeGoesOn
+    now = TIMER(.001): phLifeStep _CLAMP(now - last, 0, .1), nobody, alive: last = now
     CLS , 0
     IF hidden = 0 THEN controls
     IF mx >= PANEL OR hidden OR dragging THEN edit
@@ -82,6 +87,7 @@ SUB keys (k AS LONG)
         CASE 17152: openWorld "" 'F9
         CASE ASC("g"), ASC("G"): walking = NOT walking
         CASE ASC("c"), ASC("C"): switchCycle
+        CASE ASC("l"), ASC("L"): alive = NOT alive
         CASE ASC("p"), ASC("P"): phSavePicture "terrain.png": status$ = "saved terrain.png"
         CASE 32: IF ph.mode = PH_RT THEN ph.mode = PH_PT ELSE ph.mode = PH_RT
     END SELECT
@@ -117,6 +123,7 @@ SUB edit
     IF page = 0 THEN editShapes
     IF page = 1 THEN editPaint
     IF page = 2 THEN editPlants
+    IF page = 3 THEN editLife
     IF wheel <> 0 AND mx >= PANEL THEN
         IF page = 1 OR page = 2 THEN brush = _CLAMP(brush * 1.15 ^ -wheel, .5, 30) ELSE ph.x = ph.x - SIN(_D2R(ph.yaw)) * wheel * 3: ph.y = ph.y - COS(_D2R(ph.yaw)) * wheel * 3
     END IF
@@ -205,6 +212,7 @@ SUB newShape (kind AS LONG, r AS SINGLE, h AS SINGLE)
 END SUB
 
 SUB removeChosen
+    IF page = 3 THEN removeBeing: EXIT SUB
     IF chosen < 0 OR chosen >= phShapes THEN EXIT SUB
     remember
     phRemoveShape chosen
@@ -233,9 +241,13 @@ SUB editPaint
 END SUB
 
 SUB editPlants
-    DIM AS SINGLE x, y, z, a, d
+    DIM AS SINGLE x, y, z, a, d, l
     DIM AS LONG i, k, alone, blocked
-    IF mouse = 0 THEN dragging = 0: EXIT SUB
+    IF mouse = 0 THEN
+        'a click without dragging makes one piece of wall, across the view
+        IF dragging AND walled = 1 THEN addPlant WALL, lastX + COS(_D2R(ph.yaw)) * 2 * stampSize, lastY - SIN(_D2R(ph.yaw)) * 2 * stampSize, ph.yaw, stampSize
+        dragging = 0: walled = 0: EXIT SUB
+    END IF
     IF click = 0 AND dragging = 0 THEN EXIT SUB
     IF underMouse&(x, y, z, -1) = 0 THEN EXIT SUB
     IF click THEN remember: dragging = -1: lastX = 1E9
@@ -245,6 +257,18 @@ SUB editPlants
             IF (plant(i).x - x) ^ 2 + (plant(i).y - y) ^ 2 > brush * brush THEN plant(k) = plant(i): k = k + 1
         NEXT
         IF k < plants THEN plants = k: plantsMoved = -1
+        EXIT SUB
+    END IF
+    IF stamp = WALL THEN 'follows the mouse, piece by piece
+        IF click THEN walled = 1: a = 0: wallEnd x, y, a, 1.5: lastX = x: lastY = y: EXIT SUB
+        l = 4 * stampSize
+        FOR i = 1 TO 20
+            d = SQR((x - lastX) ^ 2 + (y - lastY) ^ 2): IF d < l THEN EXIT SUB
+            x = lastX + (x - lastX) / d * l: y = lastY + (y - lastY) / d * l
+            addPlant WALL, (x + lastX) / 2, (y + lastY) / 2, _R2D(_ATAN2(lastY - y, x - lastX)), stampSize
+            lastX = x: lastY = y: walled = 2
+            IF underMouse&(x, y, z, -1) = 0 THEN EXIT SUB
+        NEXT
         EXIT SUB
     END IF
     alone = stamp >= HOUSE
@@ -264,6 +288,158 @@ SUB editPlants
     IF blocked = 0 THEN addPlant stamp, x, y, RND * 360, stampSize * (.8 + RND * .45)
 END SUB
 
+'The end of a wall or a gate which is nearer than r: x and y go there, and a becomes the way it leads on, turned as ph.yaw
+'is. Then walls and doors fit to each other.
+SUB wallEnd (x AS SINGLE, y AS SINGLE, a AS SINGLE, r AS SINGLE)
+    DIM AS LONG i, k
+    DIM AS SINGLE ex, ey, l, d, best, turned, x0, y0
+    best = r: x0 = x: y0 = y
+    FOR i = 0 TO plants + phBeings - 1
+        IF i < plants THEN
+            IF plant(i).what <> WALL THEN _CONTINUE
+            ex = plant(i).x: ey = plant(i).y: turned = plant(i).turned: l = 2 * plant(i).size
+        ELSE
+            IF phBeing(i - plants).kind <> PH_DOOR THEN _CONTINUE
+            ex = phBeing(i - plants).x: ey = phBeing(i - plants).y: turned = phBeing(i - plants).turned: l = phBeing(i - plants).size
+        END IF
+        FOR k = -1 TO 1 STEP 2
+            d = SQR((ex + COS(_D2R(turned)) * l * k - x0) ^ 2 + (ey - SIN(_D2R(turned)) * l * k - y0) ^ 2)
+            IF d < best THEN best = d: x = ex + COS(_D2R(turned)) * l * k: y = ey - SIN(_D2R(turned)) * l * k: a = turned + 90 * k
+        NEXT
+    NEXT
+END SUB
+
+'=== Robots, carts, doors, keys and lifts =======================================
+
+'Where the handle of being i is: h = MIDDLE, or a point of its way.
+SUB lifeHandleAt (i AS LONG, h AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE)
+    x = phBeing(i).x: y = phBeing(i).y
+    IF h >= 0 THEN x = phWayX(i * PH_WAY + h): y = phWayY(i * PH_WAY + h)
+    z = phHeight(x, y) + .3
+END SUB
+
+SUB editLife
+    DIM AS LONG i, h, best
+    DIM AS SINGLE x, y, z, sx, sy, d, near, a
+    IF mouse = 0 THEN
+        IF dragging AND being >= 0 AND handle = MIDDLE THEN IF phBeing(being).kind = PH_DOOR THEN plantsMoved = -1
+        dragging = 0
+    END IF
+    IF click AND bringing >= 0 THEN 'a new one
+        IF underMouse&(x, y, z, -1) = 0 THEN EXIT SUB
+        FOR i = 0 TO phBeings - 1: h = h - (phBeing(i).kind = PH_ROBOT): NEXT
+        IF bringing = PH_ROBOT AND h >= PH_ROBOTS THEN bringing = -1: status$ = "no more than" + STR$(PH_ROBOTS) + " robots": EXIT SUB
+        remember
+        a = ph.yaw + 180
+        IF bringing = PH_CART THEN a = ph.yaw
+        IF bringing = PH_DOOR THEN 'next to a wall it goes on with it
+            d = 1E9: wallEnd x, y, d, 2.5
+            IF d < 1E8 THEN x = x + SIN(_D2R(d)): y = y + COS(_D2R(d)): a = d - 90
+        END IF
+        being = phAddBeing&(bringing, x, y, a - INT(a / 360) * 360, 1)
+        bringing = -1: plantsMoved = -1
+        EXIT SUB
+    END IF
+    IF click THEN
+        near = 15: best = -1
+        FOR i = 0 TO phBeings - 1
+            FOR h = MIDDLE TO phBeing(i).points - 1
+                IF h >= 0 AND i <> being THEN _CONTINUE
+                lifeHandleAt i, h, x, y, z
+                IF onScreen&(x, y, z, sx, sy) THEN
+                    d = SQR((sx - mx) ^ 2 + (sy - my) ^ 2): IF i = being THEN d = d - 4
+                    IF d < near THEN near = d: best = i: handle = h
+                END IF
+            NEXT
+        NEXT
+        IF best >= 0 THEN being = best: dragging = -1: remember
+    END IF
+    IF dragging = 0 OR being < 0 OR (mx = oldMx AND my = oldMy) THEN EXIT SUB
+    IF underMouse&(x, y, z, -1) = 0 THEN EXIT SUB
+    IF handle >= 0 THEN phWayX(being * PH_WAY + handle) = x: phWayY(being * PH_WAY + handle) = y ELSE phBeing(being).x = x: phBeing(being).y = y
+    phLifeReset being
+END SUB
+
+SUB removeBeing
+    IF being < 0 OR being >= phBeings THEN EXIT SUB
+    remember
+    phRemoveBeing being
+    being = -1: plantsMoved = -1
+END SUB
+
+SUB lifePage
+    DIM AS LONG i, n, kind
+    DIM x AS SINGLE, y AS SINGLE
+    words "Press one, then click where it"
+    words "should be:"
+    FOR i = 0 TO 4
+        IF button&(8 + (i MOD 3) * 90, uiY + (i \ 3) * 27, 84, beingName$(i), bringing = i) THEN bringing = i: being = -1
+    NEXT
+    IF button&(188, uiY + 27, 84, "wildlife", phWild) THEN phWild = NOT phWild: phLifeNew = -1: plantsMoved = -1
+    uiY = uiY + 62
+    IF button&(8, uiY, PANEL - 16, "Let them live (L)", alive) THEN alive = NOT alive
+    uiY = uiY + 34
+    IF being >= phBeings THEN being = -1
+    IF being < 0 THEN
+        IF bringing < 0 AND phBeings > 0 THEN words "Or click on the mark of one in": words "the view, to move or change it."
+        EXIT SUB
+    END IF
+    kind = phBeing(being).kind
+    words "This " + beingName$(kind) + ":"
+    SELECT CASE kind
+        CASE PH_ROBOT
+            n = slider&("Sees you from", phBeing(being).a, 0, 40, "0 m", -1)
+            n = slider&("Runs", phBeing(being).b, 1, 8, "1 m/s", -1)
+            n = slider&("Knocked out for, 0 for good", phBeing(being).c, 0, 120, "0 s", -1)
+        CASE PH_CART
+            n = slider&("Drives", phBeing(being).a, 2, 25, "0 m/s", -1)
+        CASE PH_DOOR, PH_KEY
+            IF kind = PH_DOOR THEN words "opens" ELSE words "is the"
+            i = 0: IF kind = PH_KEY THEN i = 1
+            FOR i = i TO 4
+                x = 8 + (i MOD 3) * 90: y = uiY + (i \ 3) * 27
+                IF i = 0 THEN
+                    IF button&(x, y, 84, "to all", phBeing(being).a = 0) THEN remember: phBeing(being).a = 0: n = -1
+                ELSEIF button&(x, y, 84, phKeyName$(i) + " key", phBeing(being).a = i) THEN
+                    remember: phBeing(being).a = i: n = -1
+                END IF
+            NEXT
+            uiY = uiY + 62
+            IF n THEN phLifeNew = -1: plantsMoved = -1
+        CASE PH_LIFT
+            n = slider&("Goes up", phBeing(being).a, 0, 40, "1 m", -1)
+            n = slider&("On its way for", phBeing(being).b, .5, 30, "1 s", -1)
+            n = slider&("Waits", phBeing(being).c, 0, 30, "1 s", -1)
+    END SELECT
+    IF kind <> PH_KEY THEN
+        IF slider&("Turned", phBeing(being).turned, 0, 360, "0", -1) THEN phLifeReset being: IF kind = PH_DOOR THEN plantsMoved = -1
+    END IF
+    IF slider&("Size", phBeing(being).size, .5, 3, "2", -1) THEN phLifeReset being: phLifeNew = -1: plantsMoved = -1
+    IF kind = PH_ROBOT OR kind = PH_CART OR kind = PH_LIFT THEN
+        i = PH_WAY: IF kind = PH_LIFT THEN i = 1
+        IF button&(8, uiY, 128, "Add to its way", 0) AND phBeing(being).points < i THEN remember: addToWay: phLifeReset being
+        IF button&(144, uiY, 128, "Drop a point", 0) AND phBeing(being).points > 0 THEN remember: phBeing(being).points = phBeing(being).points - 1: phLifeReset being
+        uiY = uiY + 28
+    END IF
+    IF button&(8, uiY, PANEL - 16, "Remove it (Del)", 0) THEN removeBeing
+END SUB
+
+SUB addToWay 'on from its last points
+    DIM AS LONG n, k
+    DIM AS SINGLE x, y, dx, dy, l
+    n = phBeing(being).points: k = being * PH_WAY + n - 1
+    x = phBeing(being).x: y = phBeing(being).y
+    dx = SIN(_D2R(phBeing(being).turned)): dy = COS(_D2R(phBeing(being).turned))
+    IF n = 1 THEN dx = phWayX(k) - x: dy = phWayY(k) - y
+    IF n > 1 THEN dx = phWayX(k) - phWayX(k - 1): dy = phWayY(k) - phWayY(k - 1)
+    IF n THEN x = phWayX(k): y = phWayY(k)
+    l = _MAX(SQR(dx * dx + dy * dy), .01)
+    IF phBeing(being).kind = PH_CART AND n > 1 THEN 'a cart goes round, so around the bend
+        k = dx: dx = dx * .3 + dy: dy = dy * .3 - k: l = _MAX(SQR(dx * dx + dy * dy), .01)
+    END IF
+    phAddWay being, _CLAMP(x + dx / l * 12, -250, 250), _CLAMP(y + dy / l * 12, -250, 250)
+END SUB
+
 '=== The controls on the left ===================================================
 
 SUB controls
@@ -271,24 +447,25 @@ SUB controls
     DIM s$
     LINE (0, 0)-(PANEL - 1, HIGH - 1), _RGBA32(14, 18, 24, 185), BF
     x = 5
-    FOR i = 0 TO 4
-        s$ = _TRIM$(MID$("ShapesPaint Place World Weather", i * 6 + 1, 6 - (i = 4)))
-        IF button&(x, 6, LEN(s$) * 8 + 7, s$, page = i) THEN page = i: dragging = 0
-        x = x + LEN(s$) * 8 + 9
+    FOR i = 0 TO 5
+        s$ = _TRIM$(MID$("Land   Paint  Place  Life   World  Weather", i * 7 + 1, 7))
+        IF button&(x, 6, LEN(s$) * 8 + 3, s$, page = i) THEN page = i: dragging = 0: bringing = -1
+        x = x + LEN(s$) * 8 + 5
     NEXT
     uiY = 38
     SELECT CASE page
         CASE 0: shapesPage
         CASE 1: paintPage
         CASE 2: plantsPage
-        CASE 3: worldPage
-        CASE 4: weatherPage
+        CASE 3: lifePage
+        CASE 4: worldPage
+        CASE 5: weatherPage
     END SELECT
     s$ = "Weather cycle (C): off": IF cycleOn& THEN s$ = "Weather cycle (C): on"
     IF button&(8, HIGH - 106, PANEL - 16, s$, cycleOn&) THEN switchCycle
     COLOR _RGB32(150, 160, 172)
     _PRINTSTRING (10, HIGH - 76), "WASDQE, right mouse: fly and look"
-    _PRINTSTRING (10, HIGH - 58), "G: walk   Space: path tracing"
+    _PRINTSTRING (10, HIGH - 58), "G: walk  L: life  Space: tracing"
     _PRINTSTRING (10, HIGH - 40), "Ctrl+Z, Ctrl+Y: undo   F1: hide"
     COLOR _RGB32(255, 220, 120)
     _PRINTSTRING (10, HIGH - 20), LEFT$(status$, 34)
@@ -418,8 +595,8 @@ SUB plantsPage
     DIM AS LONG i, n
     words "Click or drag over the ground,"
     words "with Ctrl to take away:"
-    FOR i = 0 TO 5
-        IF button&(8 + (i MOD 2) * 134, uiY + (i \ 2) * 27, 130, plantName$(i), stamp = i) THEN stamp = i
+    FOR i = 0 TO 6
+        IF button&(8 + (i MOD 3) * 90, uiY + (i \ 3) * 27, 84, plantName$(i), stamp = i) THEN stamp = i
     NEXT
     uiY = uiY + 90
     n = slider&("Size", stampSize, .3, 3, "2", 0)
@@ -481,6 +658,29 @@ SUB marks
     DIM AS SINGLE x, y, z, sx, sy, r, tx, ty
     DIM c AS _UNSIGNED LONG
     SELECT CASE page
+        CASE 3
+            FOR s = 0 TO phBeings - 1
+                c = _RGBA32(120, 220, 255, 200): IF s = being THEN c = _RGB32(90, 215, 255)
+                FOR h = MIDDLE TO phBeing(s).points - 1
+                    IF h >= 0 AND s <> being THEN EXIT FOR
+                    lifeHandleAt s, h, x, y, z
+                    IF h >= 0 THEN
+                        lifeHandleAt s, h - 1, tx, ty, z
+                        groundLine tx, ty, x, y, c
+                        IF phBeing(s).kind = PH_CART AND h = phBeing(s).points - 1 THEN groundLine x, y, phBeing(s).x, phBeing(s).y, c 'round and round
+                    END IF
+                    IF onScreen&(x, y, phHeight(x, y) + .3, sx, sy) = 0 THEN _CONTINUE
+                    IF sx > PANEL + 5 THEN
+                        LINE (sx - 5, sy - 5)-(sx + 5, sy + 5), c, B
+                        IF s = being THEN LINE (sx - 4, sy - 4)-(sx + 4, sy + 4), _RGBA32(90, 215, 255, 110), BF
+                        IF h = MIDDLE THEN COLOR c: _PRINTSTRING (sx + 10, sy - 8), beingName$(phBeing(s).kind)
+                    END IF
+                NEXT
+            NEXT
+            IF being >= 0 THEN
+                IF phBeing(being).kind = PH_ROBOT THEN ring phBeing(being).x, phBeing(being).y, phBeing(being).a, _RGBA32(255, 90, 70, 200) 'how far it sees
+            END IF
+            IF bringing >= 0 AND mx >= PANEL THEN IF underMouse&(x, y, z, -1) THEN ring x, y, 1.5, _RGB32(90, 215, 255)
         CASE 0
             FOR s = 0 TO phShapes - 1
                 IF phShape(s).kind = PH_PAINT AND s <> chosen THEN _CONTINUE
@@ -540,7 +740,7 @@ END SUB
 '=== Undo, and files ============================================================
 
 SUB toWorld (t$) 'to another world, or this one as it was
-    chosen = -1: dragging = 0
+    chosen = -1: being = -1: dragging = 0
     worldFrom t$
 END SUB
 
