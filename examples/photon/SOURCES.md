@@ -1,0 +1,43 @@
+# Where the code comes from
+
+Everything here is Copyright (c) 2026 Matthew A Motsinger and under the MIT License, whose text is at the top of the copied files. "Copied" means from TorquePhoton, commit `3da6681e2`. A file was only copied if both of these are true:
+
+- `git blame` gives every line to Matthew A Motsinger's account (OmegaMinus1), and
+- its header names only Matthew A Motsinger, not GarageGames.
+
+## Copied
+
+Paths are below `Templates/BaseGame/game/core/`. The `#include` lines are gone, and `compat.glsl` lets GLSL read the HLSL names.
+
+| Here (`shaders/`) | From | Changed |
+|---|---|---|
+| `atmosphereRead.glsl`, `atmosphereCommon.glsl`, `atmospherePasses.glsl`, `physicalSky.glsl` | `postFX/scripts/Atmosphere/`, same names | |
+| `cloudsRead.glsl` | `postFX/scripts/Clouds/cloudsRead.hlsl` | |
+| `cloudsCommon.glsl` | `postFX/scripts/Clouds/cloudsCommon.hlsl` | Without the published noise formula, see below |
+| `cloudsPasses.glsl` | `postFX/scripts/Clouds/cloudsPasses.hlsl` | The camera comes without matrices |
+| `weatherMaterial.glsl` | `rendering/shaders/weatherMaterial.hlsl` | Only the seasons and the snow |
+
+## Rewritten after the same author's C++ and shaders
+
+These are new, but follow how TorquePhoton does it or use its numbers.
+
+| Here | After |
+|---|---|
+| The weather, clouds and air in `photon.bm` | `weatherState.cpp`, `volumetricClouds.cpp`, `physicalAtmosphere.cpp` |
+| `noise.glsl` | `volumetricClouds.cpp` |
+| `trace.glsl` | `RT/rtPathTraceC.hlsl` |
+| `filter.glsl` | `RT/rtPathTraceFilterC.hlsl` |
+
+TorquePhoton traces rays with the graphics card's ray tracing hardware through Vulkan. OpenGL has no access to that, so the search tree in `phBuild` and the way rays walk through it in `trace.glsl` were written for this library.
+
+## Written for this library
+
+`photon.bi`, `photon.bm` and the examples, and in `shaders/`: `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
+
+## Left out on purpose
+
+| In TorquePhoton | Why |
+|---|---|
+| `scatterSky`, `precipitation`, `lightning`, `basicClouds`, `cloudLayer`, `skyBox` and their shaders | Copyright of GarageGames, or lines by others |
+| The water and god ray values in `rtPathTraceC.hlsl` | They come from Q2RTX, which is under the GPL |
+| Random numbers (PCG, Owen scrambling, Sobol table), interleaved gradient noise, and some hash and direction formulas | Published by others. `common.glsl` and `trace.glsl` have their own |

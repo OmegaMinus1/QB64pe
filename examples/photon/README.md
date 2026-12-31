@@ -1,0 +1,94 @@
+# Photon: sky, weather, ray tracing and path tracing
+
+A library for `SUB _GL`. You describe a scene in BASIC with balls, boxes, triangles and lamps, and it draws it with a sky, clouds, weather, soft shadows, reflections and glass. It needs OpenGL 3.3, so it also runs on macOS. No special ray tracing hardware is needed.
+
+The sky, the clouds and the weather come from Matthew A Motsinger's TorquePhoton engine. [SOURCES.md](SOURCES.md) lists what came from where.
+
+## Examples
+
+| Program | What you see | Keys |
+|---|---|---|
+| [1_sky.bas](1_sky.bas) | The sky through a whole day, with sun, moon and stars | Space: stop time, `C`: clouds, `+` `-`: more or fewer clouds, `N`: season |
+| [2_weather.bas](2_weather.bas) | A village in rain, snow and lightning | `1` to `4`: clear, overcast, rain, snow, `N`: season, `T`: an hour on, Space: ray or path tracing |
+| [3_rays.bas](3_rays.bas) | Glass, metal and lamps | Space: ray or path tracing, `T`: time, `F`: denoiser, `1` `2`: full or half size, `P`: save a picture |
+
+In all of them, the arrow keys look around, `W` `A` `S` `D` move, `Q` and `E` go down and up, Shift is faster and ESC quits.
+
+## A complete program
+
+```vb
+'$INCLUDE:'photon.bi'
+SCREEN _NEWIMAGE(800, 500, 32)
+
+DIM grass AS LONG, red AS LONG
+grass = phMaterial&(.35, .5, .2, .9, 0)
+red = phMaterial&(.8, .1, .1, .3, 0)
+phGround grass
+phBall 0, 8, 1, 1, red
+phBuild
+
+DO
+    phFly 4
+    _DISPLAY
+LOOP WHILE phRunning
+SYSTEM
+
+SUB _GL
+    phDraw
+END SUB
+'$INCLUDE:'photon.bm'
+```
+
+`photon.bi` goes to the top and `photon.bm` to the very end. The shaders become part of your program, so it needs no other files. To show text over the picture, use `_GLRENDER _BEHIND` and `CLS , 0`, as the examples do.
+
+## The scene
+
+Lengths are metres. x is east, y is north and z is up. Colors and roughness go from 0 to 1.
+
+| Command | What it does |
+|---|---|
+| `m = phMaterial&(r, g, b, rough, metal)` | A new material. `rough` 0 is a mirror, `metal` is 0 or 1 |
+| `m = phGlass&(r, g, b, bend)` | Glass. `bend` is 1.33 for water, 1.5 for glass, 2.4 for diamond |
+| `phChecker m, r, g, b, size` | Adds squares of a second color |
+| `phGlow m, r, g, b` | Makes a material glow |
+| `phLeafy m, red` | Lets the seasons change green: 0 for grass, 1 for leaves which turn red |
+| `phGround m` | Endless flat ground at height 0 |
+| `phBall x, y, z, radius, m` | A ball |
+| `phBox x, y, z, w, d, h, turned, m` | A box by its middle and size, turned by degrees |
+| `phTriangle x1, y1, z1, x2, y2, z2, x3, y3, z3, m` | A triangle |
+| `phSmooth x1, y1, z1, x2, y2, z2, x3, y3, z3` | Directions for the last triangle's corners, so it looks round |
+| `phLampBall x, y, z, radius, r, g, b` | A ball which lights the scene, up to 16 |
+| `phBuild` | Shows the scene. Nothing changes before this |
+| `phClear` | Removes everything, to make a new scene |
+
+## Settings
+
+Change these at any time. [photon.bi](photon.bi) has all of them, with what they start with.
+
+| Setting | Meaning |
+|---|---|
+| `ph.mode` | `PH_SKY` only the sky, `PH_RT` ray tracing, `PH_PT` path tracing |
+| `ph.x`, `ph.y`, `ph.z`, `ph.yaw`, `ph.pitch`, `ph.fov` | The camera |
+| `ph.hour`, `ph.season`, `ph.latitude` | Where the sun is. Seasons go from 0 (spring) to 3 (winter) |
+| `ph.weather` | 0 clear, 0.45 overcast, 1 rain or snow. Changes over `ph.weatherTime` seconds |
+| `ph.snow` | 0 rain, 1 snow |
+| `ph.wetness`, `ph.snowLying` | How wet and how white things are. They change with the weather, but you can set them |
+| `ph.clouds`, `ph.cloudCover`, `ph.cloudKind`, `ph.wind`, `ph.windYaw` | The clouds |
+| `ph.scale` | Size of the traced picture, 0.25 to 1. The first thing to lower if it's slow |
+| `ph.samples`, `ph.bounces`, `ph.denoise` | Quality of the light |
+
+`ph.gathered`, `ph.sunHeight`, `ph.flash` and `ph.things` are for reading. `phFly speed` moves the camera with the keys, `phSavePicture "file.png"` saves the picture, and `phError$` says what went wrong.
+
+## Ray tracing or path tracing?
+
+**Ray tracing** follows light from the sun, the sky and the lamps, with soft shadows, one bounce and reflections. It settles within a few frames, so it's right for things that move.
+
+**Path tracing** follows light as it bounces from thing to thing, up to `ph.bounces` times. The picture starts rough and gets cleaner as long as nothing moves.
+
+## Limits
+
+- The sun shines straight through glass, without its color or bright spots. The light of lamps is bent by glass, but only with path tracing.
+- Things which glow through `phGlow` light others only with bounces, which is noisy when they are small. Use `phLampBall` for lamps.
+- Moving things means `phClear` and a new scene. `phBuild` takes about 0.02 seconds for 1,000 things and 2 seconds for 100,000.
+- Rain and snow are drawn in front of the scene, so mirrors don't show them, and they also fall below roofs.
+- There are no textures on materials, only the checkerboard.

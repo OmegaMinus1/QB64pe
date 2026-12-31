@@ -1,0 +1,866 @@
+'Photon for QB64-PE: include this at the very end of a program. See photon.bi and README.md.
+'Copyright (c) 2026 Matthew A Motsinger. MIT License, see SOURCES.md.
+$INCLUDEONCE
+
+'=== The scene ==================================================================
+'Make materials and things, then call phBuild. To change the scene call phClear and start over.
+
+'A new material. Colors and roughness go from 0 to 1; metal is 0 or 1.
+FUNCTION phMaterial& (r AS SINGLE, g AS SINGLE, b AS SINGLE, rough AS SINGLE, metal AS SINGLE)
+    DIM none AS phMaterialType
+    IF phMats > UBOUND(phMat) THEN phError$ = "Too many materials": EXIT FUNCTION
+    phMat(phMats) = none
+    phMat(phMats).r = r: phMat(phMats).g = g: phMat(phMats).b = b
+    phMat(phMats).rough = rough: phMat(phMats).metal = metal
+    phMaterial& = phMats
+    phMats = phMats + 1
+END FUNCTION
+
+'Glass has a color and how much it bends light: 1.33 water, 1.5 glass, 2.4 diamond.
+FUNCTION phGlass& (r AS SINGLE, g AS SINGLE, b AS SINGLE, bend AS SINGLE)
+    DIM m AS LONG
+    m = phMaterial&(r, g, b, 0, 0)
+    phMat(m).glass = bend
+    phGlass& = m
+END FUNCTION
+
+'Gives a material a second color, in squares.
+SUB phChecker (m AS LONG, r AS SINGLE, g AS SINGLE, b AS SINGLE, size AS SINGLE)
+    phMat(m).r2 = r: phMat(m).g2 = g: phMat(m).b2 = b: phMat(m).checker = size
+END SUB
+
+'Makes a material glow.
+SUB phGlow (m AS LONG, r AS SINGLE, g AS SINGLE, b AS SINGLE)
+    phMat(m).er = r: phMat(m).eg = g: phMat(m).eb = b
+END SUB
+
+'Lets the seasons change a green material. red is how much of it turns red in autumn: 0 for grass, 1 for leaves.
+SUB phLeafy (m AS LONG, red AS SINGLE)
+    phMat(m).leafy = red + .0001
+END SUB
+
+SUB phClear
+    DO WHILE phUpload: _DELAY .001: LOOP 'the graphics card still reads the last one
+    phThings = 0: phMats = 0: phLamps = 0: phGroundMat = -1
+END SUB
+
+'Endless flat ground at height 0.
+SUB phGround (m AS LONG)
+    phGroundMat = m
+END SUB
+
+SUB phTriangle (x1 AS SINGLE, y1 AS SINGLE, z1 AS SINGLE, x2 AS SINGLE, y2 AS SINGLE, z2 AS SINGLE, x3 AS SINGLE, y3 AS SINGLE, z3 AS SINGLE, m AS LONG)
+    phRoom
+    phThing(phThings).ax = x1: phThing(phThings).ay = y1: phThing(phThings).az = z1
+    phThing(phThings).bx = x2 - x1: phThing(phThings).by = y2 - y1: phThing(phThings).bz = z2 - z1
+    phThing(phThings).cx = x3 - x1: phThing(phThings).cy = y3 - y1: phThing(phThings).cz = z3 - z1
+    phThing(phThings).mat = m
+    phThings = phThings + 1
+END SUB
+
+'Gives the last triangle a direction for each corner, which makes it look round.
+SUB phSmooth (x1 AS SINGLE, y1 AS SINGLE, z1 AS SINGLE, x2 AS SINGLE, y2 AS SINGLE, z2 AS SINGLE, x3 AS SINGLE, y3 AS SINGLE, z3 AS SINGLE)
+    DIM i AS LONG
+    i = phThings - 1
+    phThing(i).nx0 = x1: phThing(i).ny0 = y1: phThing(i).nz0 = z1
+    phThing(i).nx1 = x2: phThing(i).ny1 = y2: phThing(i).nz1 = z2
+    phThing(i).nx2 = x3: phThing(i).ny2 = y3: phThing(i).nz2 = z3
+    phThing(i).smooth = 1
+END SUB
+
+SUB phBall (x AS SINGLE, y AS SINGLE, z AS SINGLE, radius AS SINGLE, m AS LONG)
+    phRoom
+    phThing(phThings).ax = x: phThing(phThings).ay = y: phThing(phThings).az = z
+    phThing(phThings).bx = radius: phThing(phThings).by = -1
+    phThing(phThings).kind = 1: phThing(phThings).mat = m
+    phThings = phThings + 1
+END SUB
+
+'A glowing ball which lights the scene, up to 16.
+SUB phLampBall (x AS SINGLE, y AS SINGLE, z AS SINGLE, radius AS SINGLE, r AS SINGLE, g AS SINGLE, b AS SINGLE)
+    IF phLamps > 15 THEN phError$ = "Too many lamps": EXIT SUB
+    phBall x, y, z, radius, phMaterial&(0, 0, 0, 1, 0)
+    phThing(phThings - 1).by = phLamps
+    phLamp(phLamps * 4) = x: phLamp(phLamps * 4 + 1) = y: phLamp(phLamps * 4 + 2) = z: phLamp(phLamps * 4 + 3) = radius
+    phLampLight(phLamps * 4) = r: phLampLight(phLamps * 4 + 1) = g: phLampLight(phLamps * 4 + 2) = b
+    phLamps = phLamps + 1
+END SUB
+
+'A box by its middle and size, turned around the up axis.
+SUB phBox (x AS SINGLE, y AS SINGLE, z AS SINGLE, w AS SINGLE, d AS SINGLE, h AS SINGLE, turned AS SINGLE, m AS LONG)
+    DIM AS SINGLE px(7), py(7), pz(7), s, c, u, v
+    DIM i AS LONG
+    s = SIN(_D2R(turned)): c = COS(_D2R(turned))
+    FOR i = 0 TO 7
+        u = w * ((i AND 1) - .5): v = d * ((i \ 2 AND 1) - .5)
+        px(i) = x + u * c + v * s: py(i) = y - u * s + v * c: pz(i) = z + h * ((i \ 4) - .5)
+    NEXT
+    phFour px(), py(), pz(), 0, 2, 3, 1, m
+    phFour px(), py(), pz(), 4, 5, 7, 6, m
+    phFour px(), py(), pz(), 0, 1, 5, 4, m
+    phFour px(), py(), pz(), 2, 6, 7, 3, m
+    phFour px(), py(), pz(), 0, 4, 6, 2, m
+    phFour px(), py(), pz(), 1, 3, 7, 5, m
+END SUB
+
+SUB phFour (px() AS SINGLE, py() AS SINGLE, pz() AS SINGLE, a AS LONG, b AS LONG, c AS LONG, d AS LONG, m AS LONG)
+    phTriangle px(a), py(a), pz(a), px(b), py(b), pz(b), px(c), py(c), pz(c), m
+    phTriangle px(a), py(a), pz(a), px(c), py(c), pz(c), px(d), py(d), pz(d), m
+END SUB
+
+SUB phRoom
+    DIM none AS phThingType
+    IF phThings > UBOUND(phThing) THEN REDIM _PRESERVE phThing(phThings * 2) AS phThingType
+    phThing(phThings) = none
+END SUB
+
+'Sorts the scene into a tree of boxes, so a ray only has to look at a few things, and hands it to the graphics card.
+SUB phBuild
+    DIM AS LONG i, n, sp, first, count, axis, bin, best, bestAxis, l, r, k, side
+    DIM AS SINGLE cost, bestCost, wide, f
+    DIM AS SINGLE cLow(2), cHigh(2)
+    CONST BINS = 12
+    DIM AS SINGLE bl(BINS, 2), bh(BINS, 2), sl(2), sh(2), rightArea(BINS)
+    DIM AS LONG bc(BINS), rightCount(BINS)
+    DIM stack(127) AS LONG
+    DO WHILE phUpload: _DELAY .001: LOOP
+    'this runs to its end without stopping for SUB _GL, which is many times faster
+    $CHECKING:OFF
+
+    ph.things = phThings
+    REDIM AS SINGLE low(phThings, 2), high(phThings, 2), mid(phThings, 2)
+    REDIM order(phThings) AS LONG
+    phLow = 0: phHigh = 4
+    FOR i = 0 TO phThings - 1
+        order(i) = i
+        IF phThing(i).kind = 0 OR phThing(i).kind = 2 THEN
+            low(i, 0) = phThing(i).ax + _MIN(0, _MIN(phThing(i).bx, phThing(i).cx)): high(i, 0) = phThing(i).ax + _MAX(0, _MAX(phThing(i).bx, phThing(i).cx))
+            low(i, 1) = phThing(i).ay + _MIN(0, _MIN(phThing(i).by, phThing(i).cy)): high(i, 1) = phThing(i).ay + _MAX(0, _MAX(phThing(i).by, phThing(i).cy))
+            low(i, 2) = phThing(i).az + _MIN(0, _MIN(phThing(i).bz, phThing(i).cz)): high(i, 2) = phThing(i).az + _MAX(0, _MAX(phThing(i).bz, phThing(i).cz))
+            phThing(i).kind = 0
+        ELSE
+            low(i, 0) = phThing(i).ax - phThing(i).bx: high(i, 0) = phThing(i).ax + phThing(i).bx
+            low(i, 1) = phThing(i).ay - phThing(i).bx: high(i, 1) = phThing(i).ay + phThing(i).bx
+            low(i, 2) = phThing(i).az - phThing(i).bx: high(i, 2) = phThing(i).az + phThing(i).bx
+            phThing(i).kind = 1
+        END IF
+        IF phMat(phThing(i).mat).glass > 0 THEN phThing(i).kind = phThing(i).kind + 2
+        FOR k = 0 TO 2: mid(i, k) = (low(i, k) + high(i, k)) / 2: NEXT
+        phLow = _MIN(phLow, low(i, 2)): phHigh = _MAX(phHigh, high(i, 2))
+    NEXT
+
+    REDIM phNode(phThings * 2 + 1) AS phNodeType
+    phNodes = 0
+    IF phThings THEN
+        phNodes = 1: phNode(0).first = 0: phNode(0).count = phThings
+        stack(0) = 0: sp = 1
+    END IF
+    DO WHILE sp
+        sp = sp - 1: n = stack(sp)
+        first = phNode(n).first: count = phNode(n).count
+        FOR k = 0 TO 2: sl(k) = 1E30: sh(k) = -1E30: cLow(k) = 1E30: cHigh(k) = -1E30: NEXT
+        FOR i = first TO first + count - 1
+            FOR k = 0 TO 2
+                IF low(order(i), k) < sl(k) THEN sl(k) = low(order(i), k)
+                IF high(order(i), k) > sh(k) THEN sh(k) = high(order(i), k)
+                IF mid(order(i), k) < cLow(k) THEN cLow(k) = mid(order(i), k)
+                IF mid(order(i), k) > cHigh(k) THEN cHigh(k) = mid(order(i), k)
+            NEXT
+        NEXT
+        phNode(n).lx = sl(0): phNode(n).ly = sl(1): phNode(n).lz = sl(2)
+        phNode(n).hx = sh(0): phNode(n).hy = sh(1): phNode(n).hz = sh(2)
+        IF count <= 2 THEN _CONTINUE
+
+        'where to cut it in two: the place which leaves the smallest boxes with the fewest things
+        bestCost = 1E30
+        FOR axis = 0 TO 2
+            wide = cHigh(axis) - cLow(axis)
+            IF wide <= 0 THEN _CONTINUE
+            f = BINS * .9999 / wide
+            FOR bin = 0 TO BINS - 1
+                bc(bin) = 0
+                FOR k = 0 TO 2: bl(bin, k) = 1E30: bh(bin, k) = -1E30: NEXT
+            NEXT
+            FOR i = first TO first + count - 1
+                bin = INT((mid(order(i), axis) - cLow(axis)) * f)
+                bc(bin) = bc(bin) + 1
+                FOR k = 0 TO 2
+                    IF low(order(i), k) < bl(bin, k) THEN bl(bin, k) = low(order(i), k)
+                    IF high(order(i), k) > bh(bin, k) THEN bh(bin, k) = high(order(i), k)
+                NEXT
+            NEXT
+            FOR k = 0 TO 2: sl(k) = 1E30: sh(k) = -1E30: NEXT
+            r = 0
+            FOR bin = BINS - 1 TO 1 STEP -1
+                r = r + bc(bin)
+                FOR k = 0 TO 2: sl(k) = _MIN(sl(k), bl(bin, k)): sh(k) = _MAX(sh(k), bh(bin, k)): NEXT
+                rightCount(bin) = r: rightArea(bin) = phArea(sl(), sh())
+            NEXT
+            FOR k = 0 TO 2: sl(k) = 1E30: sh(k) = -1E30: NEXT
+            l = 0
+            FOR bin = 0 TO BINS - 2
+                l = l + bc(bin)
+                FOR k = 0 TO 2: sl(k) = _MIN(sl(k), bl(bin, k)): sh(k) = _MAX(sh(k), bh(bin, k)): NEXT
+                IF l > 0 AND rightCount(bin + 1) > 0 THEN
+                    cost = l * phArea(sl(), sh()) + rightCount(bin + 1) * rightArea(bin + 1)
+                    IF cost < bestCost THEN bestCost = cost: best = bin: bestAxis = axis
+                END IF
+            NEXT
+        NEXT
+        l = first
+        IF bestCost < 1E30 THEN
+            f = BINS * .9999 / (cHigh(bestAxis) - cLow(bestAxis))
+            FOR i = first TO first + count - 1
+                IF INT((mid(order(i), bestAxis) - cLow(bestAxis)) * f) <= best THEN SWAP order(i), order(l): l = l + 1
+            NEXT
+        END IF
+        IF l = first OR l = first + count THEN l = first + count \ 2 'all in the same place
+        phNode(n).first = phNodes: phNode(n).count = 0
+        phNode(phNodes).first = first: phNode(phNodes).count = l - first
+        phNode(phNodes + 1).first = l: phNode(phNodes + 1).count = first + count - l
+        side = 0: IF phNode(phNodes).count < phNode(phNodes + 1).count THEN side = 1 'the bigger one waits: a short list
+        stack(sp) = phNodes + side: stack(sp + 1) = phNodes + 1 - side: sp = sp + 2
+        phNodes = phNodes + 2
+    LOOP
+
+    REDIM phSorted(phThings) AS phThingType
+    FOR i = 0 TO phThings - 1: phSorted(i) = phThing(order(i)): NEXT
+    phSceneSerial = phSceneSerial + 1
+    phUpload = -1
+    $CHECKING:ON
+END SUB
+
+FUNCTION phArea (l() AS SINGLE, h() AS SINGLE)
+    DIM AS SINGLE a, b, c
+    a = h(0) - l(0): b = h(1) - l(1): c = h(2) - l(2)
+    phArea = a * b + b * c + c * a
+END FUNCTION
+
+'=== Helpers for programs =======================================================
+
+'Moves the camera with W A S D, Q and E (down and up), and the arrow keys. Call it once a frame.
+SUB phFly (speed AS SINGLE)
+    STATIC last AS DOUBLE
+    DIM AS SINGLE t, s, c, m
+    IF last = 0 THEN last = TIMER(.001)
+    t = TIMER(.001) - last: last = TIMER(.001)
+    IF t < 0 OR t > .2 THEN t = .02
+    m = t * speed: IF _KEYDOWN(100304) OR _KEYDOWN(100303) THEN m = m * 4
+    s = SIN(_D2R(ph.yaw)) * m: c = COS(_D2R(ph.yaw)) * m
+    IF phKey("w") THEN ph.x = ph.x + s: ph.y = ph.y + c
+    IF phKey("s") THEN ph.x = ph.x - s: ph.y = ph.y - c
+    IF phKey("d") THEN ph.x = ph.x + c: ph.y = ph.y - s
+    IF phKey("a") THEN ph.x = ph.x - c: ph.y = ph.y + s
+    IF phKey("e") THEN ph.z = ph.z + m
+    IF phKey("q") THEN ph.z = _MAX(ph.z - m, .2)
+    IF _KEYDOWN(19200) THEN ph.yaw = ph.yaw - t * 70
+    IF _KEYDOWN(19712) THEN ph.yaw = ph.yaw + t * 70
+    IF _KEYDOWN(18432) THEN ph.pitch = _MIN(ph.pitch + t * 50, 89)
+    IF _KEYDOWN(20480) THEN ph.pitch = _MAX(ph.pitch - t * 50, -89)
+END SUB
+
+FUNCTION phKey (k AS STRING)
+    phKey = _KEYDOWN(ASC(k)) OR _KEYDOWN(ASC(UCASE$(k)))
+END FUNCTION
+
+'For the main loop: is false after ESC, closing the window, or an error (which it shows).
+FUNCTION phRunning
+    _LIMIT 60
+    phRunning = -1
+    IF LEN(phError$) THEN _MESSAGEBOX "Photon", phError$, "error": phRunning = 0
+    IF _KEYDOWN(27) OR _EXIT THEN phRunning = 0
+END FUNCTION
+
+'Saves what is in the window, without the text in front.
+SUB phSavePicture (file AS STRING)
+    DIM AS LONG im, y
+    DIM m AS _MEM
+    phGrab = -1
+    DO WHILE phGrab AND LEN(phError$) = 0: _DELAY .01: LOOP
+    IF LEN(phError$) THEN EXIT SUB
+    im = _NEWIMAGE(phGrabW, phGrabH, 32)
+    m = _MEMIMAGE(im)
+    'as in phBuild
+    $CHECKING:OFF
+    FOR y = 0 TO phGrabH - 1
+        phCopyRow m, y
+    NEXT
+    $CHECKING:ON
+    _MEMFREE m
+    _SAVEIMAGE file, im
+    _FREEIMAGE im
+END SUB
+
+SUB phCopyRow (m AS _MEM, y AS LONG)
+    DIM x AS LONG, at AS LONG, c AS _UNSIGNED LONG
+    $CHECKING:OFF
+    at = (phGrabH - 1 - y) * phGrabW
+    FOR x = 0 TO phGrabW - 1
+        c = phGrabbed(at + x) OR &HFF000000~&
+        _MEMPUT m, m.OFFSET + (y * phGrabW + x) * 4, c
+    NEXT
+    $CHECKING:ON
+END SUB
+
+'=== Drawing ====================================================================
+
+FUNCTION phStep (a AS SINGLE, b AS SINGLE, x AS SINGLE) 'from 0 at a softly to 1 at b
+    DIM t AS SINGLE
+    t = _CLAMP((x - a) / (b - a), 0, 1)
+    phStep = t * t * (3 - 2 * t)
+END FUNCTION
+
+FUNCTION phMix (a AS SINGLE, b AS SINGLE, t AS SINGLE)
+    phMix = a + (b - a) * t
+END FUNCTION
+
+FUNCTION phPart$ (names AS STRING) 'joins shader files
+    DIM AS STRING s, rest, n
+    DIM p AS LONG
+    rest = names + " "
+    DO
+        p = INSTR(rest, " ")
+        IF p = 0 THEN EXIT DO
+        n = LEFT$(rest, p - 1): rest = MID$(rest, p + 1)
+        SELECT CASE n
+            CASE "": 'nothing
+            CASE "compat": s = s + _EMBEDDED$("phScompat")
+            CASE "common": s = s + _EMBEDDED$("phScommon")
+            CASE "noise": s = s + _EMBEDDED$("phSnoise")
+            CASE "air": s = s + _EMBEDDED$("phSair")
+            CASE "atmosphereRead": s = s + _EMBEDDED$("phSatmosphereRead")
+            CASE "atmosphere": s = s + _EMBEDDED$("phSatmosphereRead") + _EMBEDDED$("phSatmosphereCommon")
+            CASE "atmospherePasses": s = s + _EMBEDDED$("phSatmospherePasses")
+            CASE "physicalSky": s = s + _EMBEDDED$("phSphysicalSky")
+            CASE "tables": s = s + _EMBEDDED$("phStables")
+            CASE "probe": s = s + _EMBEDDED$("phSprobe")
+            CASE "cloudsIn": s = s + _EMBEDDED$("phScloudsIn")
+            CASE "cloudsDepth": s = s + _EMBEDDED$("phScloudsDepth")
+            CASE "cloudsRead": s = s + _EMBEDDED$("phScloudsRead")
+            CASE "cloudsCommon": s = s + _EMBEDDED$("phScloudsCommon")
+            CASE "cloudsPasses": s = s + _EMBEDDED$("phScloudsPasses")
+            CASE "cloudsMain": s = s + _EMBEDDED$("phScloudsMain")
+            CASE "weatherMaterial": s = s + _EMBEDDED$("phSweatherMaterial")
+            CASE "sky": s = s + _EMBEDDED$("phSsky")
+            CASE "sky2": s = s + _EMBEDDED$("phSsky2")
+            CASE "trace": s = s + _EMBEDDED$("phStrace")
+            CASE "filter": s = s + _EMBEDDED$("phSfilter")
+            CASE "final": s = s + _EMBEDDED$("phSfinal")
+            CASE ELSE
+                p = INSTR(n, "="): IF p THEN MID$(n, p, 1) = " "
+                s = s + "#define " + n + CHR$(10)
+        END SELECT
+        s = s + CHR$(10)
+    LOOP
+    phPart$ = s
+END FUNCTION
+
+FUNCTION phMakeProgram~& (parts AS STRING)
+    DIM AS _UNSIGNED LONG p, s
+    DIM AS LONG i, ok, length
+    DIM source AS STRING, pointer AS _OFFSET, info AS STRING * 2000
+    p = _glCreateProgram
+    FOR i = 0 TO 1
+        IF i = 0 THEN
+            s = _glCreateShader(_GL_VERTEX_SHADER): source = _EMBEDDED$("phSfull")
+        ELSE
+            s = _glCreateShader(_GL_FRAGMENT_SHADER): source = "#version 330 core" + CHR$(10) + phPart$(parts)
+        END IF
+        pointer = _OFFSET(source): length = LEN(source)
+        _glShaderSource s, 1, _OFFSET(pointer), _OFFSET(length)
+        _glCompileShader s
+        _glGetShaderiv s, _GL_COMPILE_STATUS, _OFFSET(ok)
+        IF ok = 0 AND LEN(phError$) = 0 THEN
+            _glGetShaderInfoLog s, LEN(info), _OFFSET(length), _OFFSET(info)
+            phError$ = "Shader (" + parts + "):" + CHR$(10) + LEFT$(info, length)
+        END IF
+        _glAttachShader p, s
+        _glDeleteShader s
+    NEXT
+    _glLinkProgram p
+    _glGetProgramiv p, _GL_LINK_STATUS, _OFFSET(ok)
+    IF ok = 0 AND LEN(phError$) = 0 THEN
+        _glGetProgramInfoLog p, LEN(info), _OFFSET(length), _OFFSET(info)
+        phError$ = "Shaders (" + parts + "):" + CHR$(10) + LEFT$(info, length)
+    END IF
+    phMakeProgram~& = p
+END FUNCTION
+
+FUNCTION phMakeTexture~& (w AS LONG, h AS LONG, kind AS LONG, smooth AS LONG, wrap AS LONG)
+    DIM t AS _UNSIGNED LONG, nothing AS _OFFSET, f AS LONG
+    _glGenTextures 1, _OFFSET(t)
+    _glBindTexture _GL_TEXTURE_2D, t
+    _glTexImage2D _GL_TEXTURE_2D, 0, kind, w, h, 0, _GL_RGBA, _GL_FLOAT, nothing
+    f = _GL_NEAREST: IF smooth THEN f = _GL_LINEAR
+    _glTexParameteri _GL_TEXTURE_2D, _GL_TEXTURE_MIN_FILTER, f
+    _glTexParameteri _GL_TEXTURE_2D, _GL_TEXTURE_MAG_FILTER, f
+    f = _GL_CLAMP_TO_EDGE: IF wrap THEN f = _GL_REPEAT
+    _glTexParameteri _GL_TEXTURE_2D, _GL_TEXTURE_WRAP_S, f
+    IF wrap = 2 THEN f = _GL_CLAMP_TO_EDGE
+    _glTexParameteri _GL_TEXTURE_2D, _GL_TEXTURE_WRAP_T, f
+    phMakeTexture~& = t
+END FUNCTION
+
+SUB ph1i (n AS STRING, v AS LONG)
+    _glUniform1i _glGetUniformLocation(phProgram, n), v
+END SUB
+SUB ph1f (n AS STRING, v AS SINGLE)
+    _glUniform1f _glGetUniformLocation(phProgram, n), v
+END SUB
+SUB ph2f (n AS STRING, x AS SINGLE, y AS SINGLE)
+    _glUniform2f _glGetUniformLocation(phProgram, n), x, y
+END SUB
+SUB ph4f (n AS STRING, x AS SINGLE, y AS SINGLE, z AS SINGLE, w AS SINGLE)
+    _glUniform4f _glGetUniformLocation(phProgram, n), x, y, z, w
+END SUB
+
+'Binds a texture for the current program.
+SUB phTex (slot AS LONG, n AS STRING, t AS _UNSIGNED LONG)
+    _glActiveTexture _GL_TEXTURE0 + slot
+    _glBindTexture _GL_TEXTURE_2D, t
+    ph1i n, slot
+END SUB
+
+SUB phTo (w AS LONG, h AS LONG, t AS _UNSIGNED LONG) 'where the next pass draws
+    DIM b AS _UNSIGNED LONG
+    b = _GL_COLOR_ATTACHMENT0
+    _glFramebufferTexture2D _GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT0, _GL_TEXTURE_2D, t, 0
+    _glFramebufferTexture2D _GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT1, _GL_TEXTURE_2D, 0, 0
+    _glFramebufferTexture2D _GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT2, _GL_TEXTURE_2D, 0, 0
+    _glDrawBuffers 1, _OFFSET(b)
+    _glViewport 0, 0, w, h
+END SUB
+
+'Draws everything. Call it from SUB _GL.
+SUB phDraw STATIC
+    DIM AS LONG started, frame, w, h, tw, th, oldTw, oldTh, i, now, before, still, changed, steps, src, dst, cloudNow, cloudOld, marchW, marchH, serial, haveCloud, oldMode
+    DIM AS _UNSIGNED LONG fbo, vao, pTrans, pMulti, pView, pProbe, pShape, pDetail, pWeather, pShadow, pSky, pMarch, pTemporal, pTrace, pDemod, pAtrous, pFinal
+    DIM AS _UNSIGNED LONG tTrans, tMulti, tView, tProbe, tShape, tDetail, tWeather, tShadow, tSky, tMarch, tCloud(1), tAccum(1), tGuide(1), tAlbedo(1), tBlur(1), buf(2), tbo(2), three(2)
+    DIM v(3) AS LONG
+    DIM nothing AS _OFFSET
+    DIM AS DOUBLE last, clock, seconds, drift(5)
+    DIM AS SINGLE dt, current, oc, precip, snowPart, rain, snowing, cold, sunX, sunY, sunZ, moonX, moonY, moonZ, a, b, c, dec, lx, ly, lz, up, sunUp, exposure, dark, cap
+    DIM AS SINGLE fx, fy, fz, rx, ry, ux, uy, uz, halfW, halfH, oe(3), of(3), orr(3), ou(3), mie, strike, boltYaw, boltSeed, sinP, cosP, cloudLow, cloudTop, texel, wet
+    DIM AS SINGLE glare, wasHour, wasSeason, wasWeather, wasSnow, jump
+    DIM key$, oldKey$, camera$, oldCamera$, need$
+
+    IF LEN(phError$) THEN EXIT SUB
+    _glGetIntegerv _GL_VIEWPORT, _OFFSET(v())
+    w = v(2): h = v(3)
+    IF w < 8 OR h < 8 THEN EXIT SUB
+
+    IF started = 0 THEN
+        need$ = _glGetString(_GL_VERSION)
+        IF VAL(LEFT$(need$, 3)) < 3.3 THEN phError$ = "This needs OpenGL 3.3, but you have " + LEFT$(need$, 3): EXIT SUB
+        started = -1
+        _glGenVertexArrays 1, _OFFSET(vao)
+        _glGenFramebuffers 1, _OFFSET(fbo)
+        CONST PH_ATMO = "compat common air atmosphere "
+        CONST PH_CLOUDS = "compat common cloudsIn cloudsRead cloudsCommon cloudsDepth cloudsPasses cloudsMain"
+        pTrans = phMakeProgram~&("ATMO_PASS_TRANSMITTANCE " + PH_ATMO + "atmospherePasses tables")
+        pMulti = phMakeProgram~&("ATMO_PASS_MULTISCATTER " + PH_ATMO + "atmospherePasses tables")
+        pView = phMakeProgram~&("ATMO_PASS_SKYVIEW " + PH_ATMO + "atmospherePasses tables")
+        pProbe = phMakeProgram~&(PH_ATMO + "probe")
+        pShape = phMakeProgram~&("PASS_SHAPE common noise")
+        pDetail = phMakeProgram~&("PASS_DETAIL common noise")
+        pWeather = phMakeProgram~&("PASS_WEATHER common noise")
+        pShadow = phMakeProgram~&("CLOUD_PASS_SHADOW " + PH_CLOUDS)
+        pSky = phMakeProgram~&("CLOUD_PASS_SKY " + PH_CLOUDS)
+        pMarch = phMakeProgram~&("CLOUD_PASS_MARCH " + PH_CLOUDS)
+        pTemporal = phMakeProgram~&("CLOUD_PASS_TEMPORAL " + PH_CLOUDS)
+        pTrace = phMakeProgram~&("CLOUD_SAMPLE_SHADOW(uv)=textureLod(cloudShadowTex,uv,0.0) CLOUD_SAMPLE_SKY(uv)=textureLod(cloudSkyTex,uv,0.0) " + PH_ATMO + "cloudsIn sky cloudsRead physicalSky sky2 weatherMaterial trace")
+        pDemod = phMakeProgram~&("PASS_DEMOD filter")
+        pAtrous = phMakeProgram~&("PASS_ATROUS filter")
+        pFinal = phMakeProgram~&(PH_ATMO + "final")
+        IF LEN(phError$) THEN EXIT SUB
+
+        tTrans = phMakeTexture~&(256, 64, _GL_RGBA16F, -1, 0)
+        tMulti = phMakeTexture~&(32, 32, _GL_RGBA16F, -1, 0)
+        tView = phMakeTexture~&(256, 128, _GL_RGBA16F, -1, 0)
+        tProbe = phMakeTexture~&(3, 1, _GL_RGBA16F, 0, 0)
+        tShape = phMakeTexture~&(2080, 1040, _GL_RGBA8, -1, 0)
+        tDetail = phMakeTexture~&(272, 136, _GL_RGBA8, -1, 0)
+        tWeather = phMakeTexture~&(512, 512, _GL_RGBA8, -1, 1)
+        tShadow = phMakeTexture~&(256, 256, _GL_RGBA16F, -1, 0)
+        tSky = phMakeTexture~&(128, 64, _GL_RGBA16F, -1, 2)
+        _glGenBuffers 3, _OFFSET(buf())
+        _glGenTextures 3, _OFFSET(tbo())
+        FOR i = 0 TO 2 'an empty scene, until there is one
+            _glBindBuffer _GL_TEXTURE_BUFFER, buf(i)
+            _glBufferData _GL_TEXTURE_BUFFER, 96, nothing, _GL_STATIC_DRAW
+            _glBindTexture _GL_TEXTURE_BUFFER, tbo(i)
+            _glTexBuffer _GL_TEXTURE_BUFFER, _GL_RGBA32F, buf(i)
+        NEXT
+
+        phPass
+        _glBindFramebuffer _GL_FRAMEBUFFER, fbo
+        _glBindVertexArray vao
+        phProgram = pShape: phTo 2080, 1040, tShape: phFill
+        phProgram = pDetail: phTo 272, 136, tDetail: phFill
+        phProgram = pWeather: phTo 512, 512, tWeather: phFill
+        current = ph.weather
+        last = TIMER(.001)
+    END IF
+
+    'time
+    clock = TIMER(.001): dt = clock - last: last = clock
+    IF dt < 0 OR dt > .25 THEN dt = .02
+    seconds = seconds + dt: IF seconds > 3600 THEN seconds = seconds - 3600
+    frame = (frame + 1) AND &HFFFFF
+
+    '--- the weather, as TorquePhoton's WeatherState has it (Copyright (c) 2026 Matthew A Motsinger) ---
+    a = dt / _MAX(ph.weatherTime, .01)
+    IF ABS(ph.weather - current) <= a THEN current = _CLAMP(ph.weather, 0, 1) ELSE current = current + SGN(ph.weather - current) * a
+    oc = phStep(0, .6, current)
+    precip = phStep(.45, 1, current)
+    cold = phStep(2.4, 2.8, ph.season)
+    snowPart = _MAX(_CLAMP(ph.snow, 0, 1), cold)
+    rain = precip * (1 - snowPart): snowing = precip * snowPart
+    IF rain >= ph.wetness THEN
+        ph.wetness = ph.wetness + (rain - ph.wetness) * (1 - EXP(-dt / 6))
+    ELSE
+        ph.wetness = _MAX(rain, ph.wetness - dt * (1 + 3 * _CLAMP(sunZ * 8, 0, 1) * (1 - oc)) / 90)
+    END IF
+    IF ph.wetness < .002 THEN ph.wetness = 0
+    IF snowing > 0 THEN ph.snowLying = _MIN(ph.snowLying + snowing * dt / _MAX(ph.snowTime, .1), 1)
+    IF snowing = 0 AND cold = 0 THEN ph.snowLying = _MAX(ph.snowLying - dt / _MAX(ph.snowTime * 2, .1), 0)
+    wet = ph.wetness
+
+    'lightning
+    ph.flash = ph.flash * EXP(-dt * 7)
+    IF ph.flash < .004 THEN ph.flash = 0
+    IF ph.lightning AND rain > .6 AND RND < dt * .22 * rain THEN strike = .3: boltYaw = RND * 6.2831853: boltSeed = INT(RND * 9999)
+    IF strike > 0 THEN
+        strike = strike - dt
+        IF RND < .3 THEN ph.flash = .5 + .5 * RND
+    END IF
+
+    '--- the sun and the moon ---
+    dec = _D2R(23.44 * COS((ph.season - 1) * 1.5707963))
+    phHeaven ph.hour, dec, sunX, sunY, sunZ
+    phHeaven ph.hour + 10.6, -dec * .8, moonX, moonY, moonZ
+    ph.sunHeight = _R2D(_ASIN(_CLAMP(sunZ, -1, 1)))
+    IF ph.sunHeight > -1.5 OR moonZ <= 0 THEN lx = sunX: ly = sunY: lz = sunZ ELSE lx = moonX: ly = moonY: lz = moonZ
+    up = _CLAMP((lz + .02) / .04, 0, 1): sunUp = up
+    'how bright the picture has to be made: like eyes, which get used to the dark
+    a = _CLAMP(ph.sunHeight, -14, 8)
+    IF a > 0 THEN exposure = phMix(2.6, 1.35, a / 8) ELSE exposure = 2.6 * EXP(-a * .19)
+    exposure = exposure * (1 + 1.5 * oc + .5 * snowing)
+    glare = ph.flash * 1.2 / exposure 'dazzles as much by night as by day
+    exposure = exposure * ph.exposure
+    dark = phMix(1, .45, oc) * phMix(1, .7, rain)
+
+    '--- the camera ---
+    sinP = SIN(_D2R(ph.pitch)): cosP = COS(_D2R(ph.pitch))
+    rx = COS(_D2R(ph.yaw)): ry = -SIN(_D2R(ph.yaw))
+    fx = -ry * cosP: fy = rx * cosP: fz = sinP
+    ux = ry * sinP: uy = -rx * sinP: uz = cosP
+    halfH = TAN(_D2R(ph.fov) / 2): halfW = halfH * w / h
+
+    '--- textures as big as the window ---
+    tw = _MAX(8, INT(w * _CLAMP(ph.scale, .1, 1))): th = _MAX(8, INT(h * _CLAMP(ph.scale, .1, 1)))
+    phPass
+    IF tw <> oldTw OR th <> oldTh THEN
+        IF oldTw THEN
+            _glDeleteTextures 2, _OFFSET(tAccum()): _glDeleteTextures 2, _OFFSET(tGuide()): _glDeleteTextures 2, _OFFSET(tAlbedo())
+            _glDeleteTextures 2, _OFFSET(tBlur()): _glDeleteTextures 2, _OFFSET(tCloud()): _glDeleteTextures 1, _OFFSET(tMarch)
+        END IF
+        oldTw = tw: oldTh = th
+        marchW = (tw + 1) \ 2: marchH = (th + 1) \ 2
+        FOR i = 0 TO 1
+            tAccum(i) = phMakeTexture~&(tw, th, _GL_RGBA32F, -1, 0)
+            tGuide(i) = phMakeTexture~&(tw, th, _GL_RGBA32F, 0, 0)
+            tAlbedo(i) = phMakeTexture~&(tw, th, _GL_RGBA16F, -1, 0)
+            tBlur(i) = phMakeTexture~&(tw, th, _GL_RGBA16F, -1, 0)
+            tCloud(i) = phMakeTexture~&(marchW, marchH, _GL_RGBA16F, -1, 0)
+        NEXT
+        tMarch = phMakeTexture~&(marchW, marchH, _GL_RGBA16F, 0, 0)
+        oldCamera$ = "": haveCloud = 0: cap = 0: serial = -1
+    END IF
+
+    '--- the scene ---
+    IF phUpload THEN
+        FOR i = 0 TO 2
+            _glBindBuffer _GL_TEXTURE_BUFFER, buf(i)
+            SELECT CASE i
+                CASE 0: _glBufferData _GL_TEXTURE_BUFFER, _MAX(phNodes, 1) * 32, _OFFSET(phNode()), _GL_STATIC_DRAW
+                CASE 1: _glBufferData _GL_TEXTURE_BUFFER, _MAX(phThings, 1) * 96, _OFFSET(phSorted()), _GL_STATIC_DRAW
+                CASE 2: _glBufferData _GL_TEXTURE_BUFFER, _MAX(phMats, 1) * 64, _OFFSET(phMat()), _GL_STATIC_DRAW
+            END SELECT
+            _glBindTexture _GL_TEXTURE_BUFFER, tbo(i)
+            _glTexBuffer _GL_TEXTURE_BUFFER, _GL_RGBA32F, buf(i)
+        NEXT
+        phUpload = 0
+    END IF
+
+    'what has changed since the last frame
+    camera$ = _MK$(SINGLE, ph.x) + _MK$(SINGLE, ph.y) + _MK$(SINGLE, ph.z) + _MK$(SINGLE, ph.yaw) + _MK$(SINGLE, ph.pitch) + _MK$(SINGLE, ph.fov) + MKL$(w) + MKL$(h)
+    key$ = _MK$(SINGLE, ph.hour) + _MK$(SINGLE, ph.season) + _MK$(SINGLE, current) + _MK$(SINGLE, INT(ph.snowLying * 200)) + _MK$(SINGLE, INT(wet * 100)) + _MK$(SINGLE, ph.flash) + _MK$(SINGLE, ph.latitude) + _MK$(SINGLE, ph.haze) + _MK$(SINGLE, ph.cloudCover) + MKL$(ph.clouds) + MKL$(ph.bounces)
+    still = (camera$ = oldCamera$): changed = (key$ <> oldKey$) OR serial <> phSceneSerial
+    IF ph.mode <> oldMode THEN changed = -1: cap = 0: ph.gathered = 0
+    IF still = 0 OR changed THEN ph.gathered = 0
+    IF ph.mode = PH_PT THEN
+        cap = 1E6
+        IF changed THEN cap = 24
+        IF still = 0 THEN cap = 64
+        IF serial <> phSceneSerial THEN cap = 4
+    ELSE
+        cap = 32
+        IF changed THEN cap = 12
+        IF serial <> phSceneSerial THEN cap = 4
+    END IF
+    'after a leap in time the old light is worth nothing
+    jump = ABS(ph.hour - wasHour): IF jump > 12 THEN jump = 24 - jump
+    jump = _MAX(_MAX(jump, ABS(ph.season - wasSeason)), _MAX(ABS(current - wasWeather), ABS(ph.snowLying - wasSnow)))
+    wasHour = ph.hour: wasSeason = ph.season: wasWeather = current: wasSnow = ph.snowLying
+    IF jump > .05 THEN haveCloud = 0: cap = 0
+    IF LEN(oldCamera$) = 0 OR ph.mode <> oldMode THEN cap = 0
+    ph.gathered = ph.gathered + ph.samples
+    oldMode = ph.mode: serial = phSceneSerial: oldKey$ = key$
+
+    '--- the air's tables, the sky around the camera, and its light ---
+    _glBindFramebuffer _GL_FRAMEBUFFER, fbo
+    _glBindVertexArray vao
+    mie = _MAX(ph.haze, .05) * (1 + 2.5 * oc + 3 * precip)
+    FOR i = 0 TO 3
+        SELECT CASE i
+            CASE 0: phProgram = pTrans: phTo 256, 64, tTrans: a = 256: b = 64
+            CASE 1: phProgram = pMulti: phTo 32, 32, tMulti: a = 32: b = 32
+            CASE 2: phProgram = pView: phTo 256, 128, tView: a = 256: b = 128
+            CASE 3: phProgram = pProbe: phTo 3, 1, tProbe: a = 3: b = 1
+        END SELECT
+        _glUseProgram phProgram
+        ph2f "passSize", a, b
+        phAir mie, sunX, sunY, sunZ, moonX, moonY, moonZ, oc
+        IF i > 0 THEN phTex 0, "transmittanceTex", tTrans
+        IF i > 1 THEN phTex 1, "multiScatterTex", tMulti
+        IF i > 2 THEN phTex 2, "skyViewTex", tView
+        ph4f "lightDir", lx, ly, lz, sunUp
+        ph4f "wx", oc, rain, snowing, glare
+        ph4f "weatherLight", phMix(1, .3, oc), phMix(1, .75, oc) * phMix(1, .75, precip), 0, 0
+        phFill
+    NEXT
+
+    '--- the clouds' settings, as TorquePhoton's VolumetricClouds has them (Copyright (c) 2026 Matthew A Motsinger) ---
+    cloudLow = 1500: cloudTop = 4000
+    a = SIN(_D2R(ph.windYaw)) * ph.wind * dt: b = COS(_D2R(ph.windYaw)) * ph.wind * dt
+    drift(0) = drift(0) + a / 9000: drift(1) = drift(1) + b / 9000
+    drift(2) = drift(2) + a * 1.5 / 1100: drift(3) = drift(3) + b * 1.5 / 1100
+    drift(4) = drift(4) + a / 40000: drift(5) = drift(5) + b / 40000
+    FOR i = 0 TO 5: drift(i) = drift(i) - INT(drift(i)): NEXT
+
+    '--- what the clouds let through, and how they look from here, for everything lit ---
+    IF ph.clouds THEN
+        FOR i = 0 TO 1
+            IF i = 0 THEN phProgram = pShadow: phTo 256, 256, tShadow ELSE phProgram = pSky: phTo 128, 64, tSky
+            _glUseProgram phProgram
+            GOSUB clouds
+            IF i = 0 THEN ph4f "cloudMarchSize", 256, 256, 1 / 256, 1 / 256 ELSE ph4f "cloudMarchSize", 128, 64, 1 / 128, 1 / 64
+            phFill
+        NEXT
+    END IF
+
+    '--- the scene, by rays ---
+    before = now: now = 1 - now
+    phProgram = pTrace: _glUseProgram pTrace
+    phTo tw, th, tAccum(now)
+    _glFramebufferTexture2D _GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT1, _GL_TEXTURE_2D, tGuide(now), 0
+    _glFramebufferTexture2D _GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT2, _GL_TEXTURE_2D, tAlbedo(now), 0
+    FOR i = 0 TO 2: three(i) = _GL_COLOR_ATTACHMENT0 + i: NEXT
+    _glDrawBuffers 3, _OFFSET(three())
+    GOSUB clouds
+    phAir mie, sunX, sunY, sunZ, moonX, moonY, moonZ, oc
+    phTex 0, "transmittanceTex", tTrans: phTex 1, "multiScatterTex", tMulti: phTex 2, "skyViewTex", tView
+    phTex 7, "cloudShadowTex", tShadow: phTex 8, "cloudSkyTex", tSky
+    phTex 9, "oldAccumTex", tAccum(before): phTex 10, "oldGuideTex", tGuide(before): phTex 11, "oldAlbedoTex", tAlbedo(before)
+    FOR i = 0 TO 2
+        _glActiveTexture _GL_TEXTURE12 + i
+        _glBindTexture _GL_TEXTURE_BUFFER, tbo(i)
+    NEXT
+    ph1i "nodeTex", 12: ph1i "thingTex", 13: ph1i "matTex", 14
+    ph2f "passSize", tw, th
+    ph1i "cloudsOn", -ph.clouds
+    ph4f "nightColor", 0, 0, 0, 0
+    ph4f "skyNight", .02 * _CLAMP((-ph.sunHeight - 3) / 9, 0, 1) * (1 - oc), 1, 0, 0
+    a = phMix(.62, .5, rain) * _CLAMP((ph.sunHeight + 8) / 20, .004, 1)
+    IF ph.clouds THEN b = 0 ELSE b = oc
+    ph4f "weather", a * .95, a, a * 1.05, b
+    ph4f "flash", glare * .5, glare * .55, glare * .7, 0
+    ph1i "traceMode", _MAX(ph.mode, 1)
+    i = phNodes: IF ph.mode = PH_SKY THEN i = 0
+    ph1i "nodeCount", i
+    i = phGroundMat: IF ph.mode = PH_SKY THEN i = -1
+    ph1i "groundMat", i
+    ph1i "samplesPerFrame", _MAX(1, ph.samples)
+    IF ph.mode = PH_PT THEN i = _CLAMP(ph.bounces, 0, 20) ELSE i = 1
+    ph1i "maxBounces", i
+    ph1f "clampAt", 12
+    ph1f "historyCap", cap
+    ph1i "cameraStill", -still
+    ph1i "lampCount", phLamps
+    IF phLamps THEN
+        _glUniform4fv _glGetUniformLocation(pTrace, "lamps"), phLamps, _OFFSET(phLamp())
+        _glUniform4fv _glGetUniformLocation(pTrace, "lampColors"), phLamps, _OFFSET(phLampLight())
+    END IF
+    a = _CLAMP(1 - ph.season, 0, 1): b = _CLAMP(1 - ABS(ph.season - 2), 0, 1): c = _CLAMP(ph.season - 2, 0, 1)
+    ph4f "season", a, b, c, -(a + b + c > 0)
+    a = phStep(0, .06, ph.snowLying): b = phMix(phLow + (phHigh - phLow) * .8, phLow - 3, ph.snowLying)
+    ph4f "snowCover", a, b, wet * (1 - a), 0
+    phFill
+
+    '--- the clouds in the view, at half the size ---
+    IF ph.clouds THEN
+        cloudOld = cloudNow: cloudNow = 1 - cloudNow
+        FOR i = 0 TO 1
+            IF i = 0 THEN phProgram = pMarch: phTo marchW, marchH, tMarch ELSE phProgram = pTemporal: phTo marchW, marchH, tCloud(cloudNow)
+            _glUseProgram phProgram
+            GOSUB clouds
+            phTex 7, "guideTex", tGuide(now)
+            IF i THEN phTex 8, "marchTex", tMarch: phTex 9, "historyTex", tCloud(cloudOld)
+            ph4f "cloudView", 0, 0, tw, th
+            ph4f "cloudDeferredSize", tw, th, 1 / tw, 1 / th
+            ph4f "cloudMarchSize", marchW, marchH, 1 / marchW, 1 / marchH
+            ph4f "cloudParams", -haveCloud, .1, 0, 0
+            phFill
+        NEXT
+        haveCloud = -1
+    ELSE
+        haveCloud = 0
+    END IF
+
+    '--- the denoiser: fewer steps as the picture gets clean by itself ---
+    steps = 4
+    IF ph.mode = PH_PT THEN
+        IF ph.gathered >= 64 THEN steps = 3
+        IF ph.gathered >= 256 THEN steps = 2
+        IF ph.gathered >= 1024 THEN steps = 1
+        IF ph.gathered >= 4096 THEN steps = 0
+    END IF
+    IF ph.denoise = 0 OR ph.mode = PH_SKY THEN steps = 0
+    IF steps THEN
+        phProgram = pDemod: _glUseProgram pDemod
+        phTo tw, th, tBlur(0)
+        phTex 0, "lightTex", tAccum(now): phTex 1, "guideTex", tGuide(now): phTex 2, "albedoTex", tAlbedo(now)
+        ph2f "passSize", tw, th
+        phFill
+        phProgram = pAtrous: _glUseProgram pAtrous
+        src = 0
+        FOR i = 0 TO steps - 1
+            dst = 1 - src
+            phTo tw, th, tBlur(dst)
+            phTex 0, "lightTex", tBlur(src): phTex 1, "guideTex", tGuide(now): phTex 2, "albedoTex", tAlbedo(now)
+            ph2f "passSize", tw, th
+            ph1i "stepSize", _SHL(1, i)
+            phFill
+            src = dst
+        NEXT
+    END IF
+
+    '--- everything together, into the window ---
+    _glBindFramebuffer _GL_FRAMEBUFFER, 0
+    _glViewport 0, 0, w, h
+    phProgram = pFinal: _glUseProgram pFinal
+    GOSUB clouds
+    phAir mie, sunX, sunY, sunZ, moonX, moonY, moonZ, oc
+    phTex 0, "transmittanceTex", tTrans: phTex 1, "multiScatterTex", tMulti
+    IF steps THEN phTex 7, "lightTex", tBlur(src) ELSE phTex 7, "lightTex", tAccum(now)
+    phTex 8, "guideTex", tGuide(now): phTex 9, "albedoTex", tAlbedo(now): phTex 10, "cloudTex", tCloud(cloudNow)
+    ph1i "demodulated", SGN(steps)
+    ph1i "cloudsOn", -ph.clouds
+    ph2f "passSize", w, h
+    a = 0: IF strike > 0 THEN a = glare * 3
+    ph4f "bolt", boltYaw, boltSeed, a, 0
+    ph4f "look", exposure, _CLAMP(ph.wind * .012, 0, .4), .0012 + .0016 * snowPart, 0
+    ph1f "airScale", ph.air
+    phFill
+
+    IF phGrab THEN
+        phGrabW = w: phGrabH = h
+        REDIM phGrabbed(w * h) AS _UNSIGNED LONG
+        _glReadPixels 0, 0, w, h, _GL_BGRA, _GL_UNSIGNED_BYTE, _OFFSET(phGrabbed())
+        phGrab = 0
+    END IF
+
+    'leave everything as it was
+    FOR i = 14 TO 0 STEP -1
+        _glActiveTexture _GL_TEXTURE0 + i
+        IF i > 11 THEN _glBindTexture _GL_TEXTURE_BUFFER, 0 ELSE _glBindTexture _GL_TEXTURE_2D, 0
+    NEXT
+    _glUseProgram 0
+    _glBindVertexArray 0
+    i = _glGetError
+    IF i THEN phError$ = "OpenGL error 0x" + HEX$(i)
+
+    oldCamera$ = camera$
+    oe(0) = ph.x: oe(1) = ph.y: oe(2) = ph.z
+    of(0) = fx: of(1) = fy: of(2) = fz
+    orr(0) = rx: orr(1) = ry: orr(3) = halfW
+    ou(0) = ux: ou(1) = uy: ou(2) = uz: ou(3) = halfH
+    EXIT SUB
+
+    clouds: 'what most programs read: the camera, the light and the clouds
+    ph4f "camEye", ph.x, ph.y, ph.z, 0
+    ph4f "camForward", fx, fy, fz, 1000000
+    ph4f "camRight", rx, ry, 0, halfW
+    ph4f "camUp", ux, uy, uz, halfH
+    ph4f "oldEye", oe(0), oe(1), oe(2), 0
+    ph4f "oldForward", of(0), of(1), of(2), 0
+    ph4f "oldRight", orr(0), orr(1), 0, orr(3)
+    ph4f "oldUp", ou(0), ou(1), ou(2), ou(3)
+    ph1i "frameIndex", frame
+    ph1f "phTime", seconds
+    ph4f "lightDir", lx, ly, lz, sunUp
+    ph4f "wx", oc, rain, snowing, glare
+    phTex 3, "probeTex", tProbe
+    phTex 4, "shapeTex", tShape
+    phTex 5, "detailTex", tDetail
+    phTex 6, "weatherTex", tWeather
+    ph4f "cloudLayer", cloudLow, cloudTop, 6360000, 60000
+    ph4f "cloudShape", 1 / 9000, 1 / 1100, 1 / 40000, .35
+    ph4f "cloudCover", phMix(ph.cloudCover, 1, oc), .04 * phMix(1, 1.8, rain), phMix(ph.cloudKind, .25, oc * .6), rain
+    ph4f "cloudWind", drift(0), drift(1), drift(2), drift(3)
+    ph4f "cloudWind2", drift(4), drift(5), frame AND 1023, .15 * (cloudTop - cloudLow) / 9000
+    ph4f "cloudMarch", 64, 6, .75, 1
+    texel = 8000 / 256
+    a = (cloudLow - ph.z) / _MAX(lz, .15)
+    ph4f "cloudShadowMap", INT((ph.x + lx * a) / texel + .5) * texel, INT((ph.y + ly * a) / texel + .5) * texel, 1 / 8000, -(sunUp > 0)
+    ph4f "cloudLook", .8, _D2R(ph.windYaw), dark, 0
+    RETURN
+END SUB
+
+SUB phPass 'the state all passes need
+    _glDisable _GL_DEPTH_TEST
+    _glDisable _GL_BLEND
+    _glDisable _GL_CULL_FACE
+    _glDisable _GL_SCISSOR_TEST
+    _glDepthMask 0
+END SUB
+
+SUB phFill 'draws over the whole target
+    _glUseProgram phProgram
+    _glDrawArrays _GL_TRIANGLES, 0, 3
+END SUB
+
+'Toward the sun at a time of day, x east, y north, z up.
+SUB phHeaven (hour AS SINGLE, dec AS SINGLE, x AS SINGLE, y AS SINGLE, z AS SINGLE)
+    DIM AS SINGLE a, l
+    a = (hour - 12) * .26179939: l = _D2R(ph.latitude)
+    x = -COS(dec) * SIN(a)
+    y = COS(l) * SIN(dec) - SIN(l) * COS(dec) * COS(a)
+    z = SIN(l) * SIN(dec) + COS(l) * COS(dec) * COS(a)
+END SUB
+
+'The air: the numbers are TorquePhoton's (physicalAtmosphere.cpp, Copyright (c) 2026 Matthew A Motsinger).
+SUB phAir (mie AS SINGLE, sx AS SINGLE, sy AS SINGLE, sz AS SINGLE, mx AS SINGLE, my AS SINGLE, mz AS SINGLE, oc AS SINGLE)
+    DIM m AS SINGLE
+    ph4f "atmoPlanet", 6360, 6460, 6360 + _CLAMP(ph.z / 1000, .002, 90), .001
+    ph4f "atmoRayleigh", 5.802E-3, 13.558E-3, 33.1E-3, 8
+    ph4f "atmoMie", 3.996E-3 * mie, 4.4E-4 * mie, 1.2, .8
+    ph4f "atmoOzone", .650E-3, 1.881E-3, .085E-3, 0
+    ph4f "atmoGround", .3, .3, .3, 3.14159265
+    ph4f "atmoSun", sx, sy, sz, .99998918
+    ph4f "atmoSunColor", 1, 1, 1, 20 * (1 - oc)
+    ph4f "atmoMoon", mx, my, mz, 0
+    m = .012 * _CLAMP(mz * 10, 0, 1) * _CLAMP((-sz + .02) * 12, 0, 1) 'only at night
+    ph4f "atmoMoonColor", m * .8, m * .92, m * 1.1, 0
+END SUB

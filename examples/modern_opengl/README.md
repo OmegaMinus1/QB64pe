@@ -14,6 +14,8 @@ Seven programs using shaders and other features newer than OpenGL 1.1. They get 
 
 If your graphics driver is too old for a program, it tells you and quits. On macOS, 05 and 07 can not run, as it has OpenGL 4.1 at most.
 
+For a sky, weather, ray tracing and path tracing, see the [Photon library](../photon/README.md).
+
 ## Running
 
 Open a program in the IDE and press F5, or compile it from the QB64-PE folder. On Windows:
