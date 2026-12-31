@@ -34,7 +34,7 @@ _TITLE "Photon: walk"
 _GLRENDER _BEHIND
 _PRINTMODE _KEEPBACKGROUND
 
-flySpeed = 14
+flySpeed = 14: yearSpeed = 90
 ph.hour = 14: ph.season = 1: ph.weatherTime = 8: ph.snowTime = 25: ph.scale = .75
 $IF MAC THEN
     ph.scale = .5 'its screens have twice as many pixels each way
@@ -50,7 +50,7 @@ DO
     keys
     look t
     move t
-    watchLeaves
+    timeGoesOn
     IF plantsMoved THEN putPlants
     CLS , 0
     IF hidden = 0 THEN help
@@ -67,8 +67,9 @@ SUB keys
         SELECT CASE k
             CASE 0: EXIT SUB
             CASE ASC("f"), ASC("F"): you.flying = NOT you.flying: status$ = "": IF you.flying THEN you.vz = _MAX(you.vz, 3)
-            CASE ASC("1") TO ASC("4"): seasonNow k - ASC("1")
-            CASE ASC("r"), ASC("R"): IF ph.weather > .5 THEN ph.weather = 0 ELSE ph.weather = 1
+            CASE ASC("c"), ASC("C"): switchCycle
+            CASE ASC("1") TO ASC("4"): yearGoes = 0: seasonNow k - ASC("1")
+            CASE ASC("r"), ASC("R"): weatherChanges = 0: IF ph.weather > .5 THEN ph.weather = 0 ELSE ph.weather = 1
             CASE ASC("t"), ASC("T"): ph.hour = ph.hour + .5: IF ph.hour >= 24 THEN ph.hour = ph.hour - 24
             CASE ASC("m"), ASC("M"): IF ph.mode = PH_RT THEN ph.mode = PH_PT ELSE ph.mode = PH_RT
             CASE ASC("p"), ASC("P"): phSavePicture "walk.png": status$ = "saved walk.png"
@@ -275,15 +276,16 @@ SUB help
     IF _MOUSEDISABLED THEN s$ = "Mouse: look   Tab: free the mouse" ELSE s$ = "Click into the picture to look around"
     say 12, 10, s$
     say 12, 28, "W A S D: move   Shift: faster   Space: jump, or fly up   F: fly or walk"
-    say 12, 46, "1 to 4: season   R: rain or snow   T: half an hour on   M: path tracing"
-    say 12, 64, "F9: another world   P: picture   F1: hide this   Esc: end"
+    s$ = "C: weather cycle, now off": IF cycleOn& THEN s$ = "C: weather cycle, now on"
+    say 12, 46, s$ + "   1 to 4: season   R: rain or snow   T: half an hour on"
+    say 12, 64, "M: path tracing   F9: another world   P: picture   F1: hide this   Esc: end"
     s$ = "walking"
     IF you.standing = 0 THEN s$ = "in the air"
     IF you.onIce THEN s$ = "on the ice"
     IF you.swimming THEN s$ = "swimming"
     IF you.flying THEN s$ = "flying, mouse wheel:" + STR$(CLNG(flySpeed)) + " m/s"
     clock$ = LTRIM$(STR$(INT(ph.hour))) + ":" + RIGHT$("0" + LTRIM$(STR$(INT(ph.hour * 60) MOD 60)), 2)
-    say 12, HIGH - 28, s$ + "    " + clock$ + "   " + STR$(CLNG(phWarmth(ph.season) - land.colder * you.z)) + " degrees    " + status$
+    say 12, HIGH - 28, s$ + "    " + clock$ + "    " + seasonName$ + "   " + STR$(CLNG(phWarmth(ph.season) - land.colder * you.z)) + " degrees    " + status$
     LINE (WIDE \ 2 - 1, HIGH \ 2 - 1)-(WIDE \ 2, HIGH \ 2), _RGBA32(255, 255, 255, 150), BF
 END SUB
 

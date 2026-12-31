@@ -18,4 +18,7 @@ END TYPE
 REDIM SHARED plant(255) AS plantType 'what was put there by hand
 DIM SHARED AS LONG plants, kit(5, 3), plantsMoved 'plantsMoved: they have to be put again, by putPlants
 DIM SHARED AS SINGLE trees, firs, stones
+DIM SHARED AS LONG yearGoes, weatherChanges 'by themselves, see switchCycle
+DIM SHARED yearSpeed AS SINGLE 'seconds for each season
+yearSpeed = 60
 DIM SHARED plantsAt AS DOUBLE, plantsTook AS DOUBLE 'when they were put last, and how long that took

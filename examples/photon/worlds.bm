@@ -64,17 +64,46 @@ FUNCTION leafLoss& (i AS LONG)
     leafLoss& = _CLAMP(INT(f) + 1, 0, 3)
 END FUNCTION
 
-'Trees lose their leaves and get new ones as the season changes. Call it for each picture; then plantsMoved says if
-'putPlants has to put them again.
-SUB watchLeaves
-    STATIC looked AS DOUBLE, lookedSeason AS SINGLE
-    DIM t AS DOUBLE
-    t = TIMER(.001)
-    IF ABS(ph.season - lookedSeason) > .04 AND (t - looked > .7 OR t < looked) THEN
-        IF ph.season > 1.9 OR lookedSeason > 1.9 THEN plantsMoved = -1
-        looked = t: lookedSeason = ph.season
+'=== The weather cycle ==========================================================
+
+'Lets the year and the weather go on, if they do by themselves. Call it for each picture; then plantsMoved says if
+'putPlants has to put the trees again, because they lost leaves or got new ones.
+SUB timeGoesOn
+    STATIC last AS DOUBLE, nextWeather AS DOUBLE, looked AS DOUBLE, leavesThen AS SINGLE
+    DIM AS DOUBLE t, dt
+    DIM AS SINGLE r, leavesNow
+    t = TIMER(.001): dt = t - last: last = t
+    IF dt < 0 OR dt > .5 THEN dt = .02
+    IF yearGoes THEN ph.season = ph.season + dt / yearSpeed: IF ph.season >= 4 THEN ph.season = ph.season - 4
+    IF weatherChanges THEN
+        nextWeather = nextWeather - dt
+        IF nextWeather < 0 THEN
+            nextWeather = 9 + RND * 12: r = RND
+            IF r < .4 THEN ph.weather = RND * .15 ELSE IF r < .55 THEN ph.weather = .4 ELSE ph.weather = .75 + RND * .25
+        END IF
     END IF
+    'this number only changes while leaves fall in autumn, and while they come back before spring: see leafLoss&
+    leavesNow = _CLAMP(ph.season, 1.9, 2.75) + _CLAMP(ph.season, 3.45, 4)
+    IF looked = 0 THEN leavesThen = 1.9 + 3.45
+    IF ABS(leavesNow - leavesThen) > .04 AND (t - looked > .7 OR t < looked) THEN plantsMoved = -1: looked = t: leavesThen = leavesNow
 END SUB
+
+'Switches the whole cycle: off if any of it is on, or else all of it on. The weather stays as it is then.
+SUB switchCycle
+    yearGoes = NOT cycleOn&: weatherChanges = yearGoes
+END SUB
+
+FUNCTION cycleOn&
+    cycleOn& = yearGoes OR weatherChanges
+END FUNCTION
+
+FUNCTION seasonName$
+    DIM s AS LONG
+    s = INT(ph.season + .5) MOD 4
+    seasonName$ = MID$("springsummerautumnwinter", s * 6 + 1, 6)
+END FUNCTION
+
+'=== What the things look like ==================================================
 
 FUNCTION chance (i AS LONG, which AS LONG) '0 to 1, always the same for the same numbers
     DIM a AS _UNSIGNED LONG

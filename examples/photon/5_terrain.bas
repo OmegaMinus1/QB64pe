@@ -1,4 +1,4 @@
-'Make a landscape with the mouse, and watch the seasons go over it.
+'Make a landscape with the mouse, then switch on the weather cycle with C and watch the seasons go over it.
 '
 'It works like the World Builder of BASV: hills, lakes, roads and rivers are shapes laid over the ground, which can be
 'moved and changed at any time. Paint goes on top, and trees and houses stand on it wherever it goes.
@@ -10,8 +10,8 @@ OPTION _EXPLICIT
 
 CONST WIDE = 1280, HIGH = 720, PANEL = 280
 CONST MIDDLE = -1, RIM = -2, TOP = -3 'handles of a shape. The points of a road or a river have their numbers
-DIM SHARED AS LONG page, chosen, handle, dragging, material, stamp, hidden, walking, yearGoes, weatherChanges, stroke
-DIM SHARED AS SINGLE brush, stampSize, yearSpeed, lastX, lastY, listTop
+DIM SHARED AS LONG page, chosen, handle, dragging, material, stamp, hidden, walking, stroke
+DIM SHARED AS SINGLE brush, stampSize, lastX, lastY, listTop
 DIM SHARED AS LONG mx, my, oldMx, oldMy, mouse, mouse2, click, wheel, uiY, undos, redos
 DIM SHARED hot$, status$, undo$(40), redo$(40), kindName$(6), paintName$(6), plantName$(5)
 DIM k AS LONG, i AS LONG
@@ -28,7 +28,7 @@ _TITLE "Photon: terrain"
 _GLRENDER _BEHIND
 _PRINTMODE _KEEPBACKGROUND
 
-brush = 4: stampSize = 1: material = PH_DIRT: chosen = -1: yearSpeed = 60: yearGoes = -1: weatherChanges = -1
+brush = 4: stampSize = 1: material = PH_DIRT: chosen = -1
 makeKits
 IF LEN(COMMAND$(1)) THEN openWorld COMMAND$(1) ELSE firstWorld
 ph.x = -8: ph.y = -112: ph.z = phHeight(-8, -112) + 9: ph.yaw = 12: ph.pitch = -7: ph.fov = 60
@@ -81,6 +81,7 @@ SUB keys (k AS LONG)
         CASE 16128: saveWorld 'F5
         CASE 17152: openWorld "" 'F9
         CASE ASC("g"), ASC("G"): walking = NOT walking
+        CASE ASC("c"), ASC("C"): switchCycle
         CASE ASC("p"), ASC("P"): phSavePicture "terrain.png": status$ = "saved terrain.png"
         CASE 32: IF ph.mode = PH_RT THEN ph.mode = PH_PT ELSE ph.mode = PH_RT
     END SELECT
@@ -263,31 +264,6 @@ SUB editPlants
     IF blocked = 0 THEN addPlant stamp, x, y, RND * 360, stampSize * (.8 + RND * .45)
 END SUB
 
-'=== Seasons and weather ========================================================
-
-SUB timeGoesOn
-    STATIC last AS DOUBLE, nextWeather AS DOUBLE
-    DIM AS DOUBLE t, dt
-    DIM r AS SINGLE
-    t = TIMER(.001): dt = t - last: last = t
-    IF dt < 0 OR dt > .5 THEN dt = .02
-    IF yearGoes THEN ph.season = ph.season + dt / yearSpeed: IF ph.season >= 4 THEN ph.season = ph.season - 4
-    IF weatherChanges THEN
-        nextWeather = nextWeather - dt
-        IF nextWeather < 0 THEN
-            nextWeather = 9 + RND * 12: r = RND
-            IF r < .4 THEN ph.weather = RND * .15 ELSE IF r < .55 THEN ph.weather = .4 ELSE ph.weather = .75 + RND * .25
-        END IF
-    END IF
-    watchLeaves
-END SUB
-
-FUNCTION seasonName$
-    DIM s AS LONG
-    s = INT(ph.season + .5) MOD 4
-    seasonName$ = MID$("springsummerautumnwinter", s * 6 + 1, 6)
-END FUNCTION
-
 '=== The controls on the left ===================================================
 
 SUB controls
@@ -308,6 +284,8 @@ SUB controls
         CASE 3: worldPage
         CASE 4: weatherPage
     END SELECT
+    s$ = "Weather cycle (C): off": IF cycleOn& THEN s$ = "Weather cycle (C): on"
+    IF button&(8, HIGH - 106, PANEL - 16, s$, cycleOn&) THEN switchCycle
     COLOR _RGB32(150, 160, 172)
     _PRINTSTRING (10, HIGH - 76), "WASDQE, right mouse: fly and look"
     _PRINTSTRING (10, HIGH - 58), "G: walk   Space: path tracing"
