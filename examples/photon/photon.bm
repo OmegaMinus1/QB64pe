@@ -489,7 +489,7 @@ END SUB
 SUB phDraw STATIC
     DIM AS LONG started, frame, w, h, tw, th, oldTw, oldTh, i, now, before, still, changed, steps, src, dst, cloudNow, cloudOld, marchW, marchH, moving, serial, haveCloud, oldMode
     DIM AS _UNSIGNED LONG fbo, vao, pTrans, pMulti, pView, pProbe, pShape, pDetail, pWeather, pShadow, pSky, pMarch, pTemporal, pTrace, pDemod, pAtrous, pFinal
-    DIM AS _UNSIGNED LONG tTrans, tMulti, tView, tProbe, tShape, tDetail, tWeather, tShadow, tSky, tMarch, tCloud(1), tAccum(1), tGuide(1), tAlbedo(1), tBlur(1), buf(3), tbo(3), three(2)
+    DIM AS _UNSIGNED LONG tTrans, tMulti, tView, tProbe, tShape, tDetail, tWeather, tShadow, tSky, tMarch, tCloud(1), tAccum(1), tGuide(1), tAlbedo(1), tBlur(1), tForm, buf(3), tbo(3), three(2)
     DIM v(3) AS LONG
     DIM nothing AS _OFFSET
     DIM AS DOUBLE last, clock, seconds, drift(5)
@@ -617,7 +617,7 @@ SUB phDraw STATIC
     IF tw <> oldTw OR th <> oldTh THEN
         IF oldTw THEN
             _glDeleteTextures 2, _OFFSET(tAccum()): _glDeleteTextures 2, _OFFSET(tGuide()): _glDeleteTextures 2, _OFFSET(tAlbedo())
-            _glDeleteTextures 2, _OFFSET(tBlur()): _glDeleteTextures 2, _OFFSET(tCloud()): _glDeleteTextures 1, _OFFSET(tMarch)
+            _glDeleteTextures 2, _OFFSET(tBlur()): _glDeleteTextures 2, _OFFSET(tCloud()): _glDeleteTextures 1, _OFFSET(tMarch): _glDeleteTextures 1, _OFFSET(tForm)
         END IF
         oldTw = tw: oldTh = th
         marchW = (tw + 1) \ 2: marchH = (th + 1) \ 2
@@ -628,6 +628,7 @@ SUB phDraw STATIC
             tBlur(i) = phMakeTexture~&(tw, th, _GL_RGBA16F, -1, 0)
             tCloud(i) = phMakeTexture~&(marchW, marchH, _GL_RGBA16F, -1, 0)
         NEXT
+        tForm = phMakeTexture~&(tw, th, _GL_RGBA16F, 0, 0)
         tMarch = phMakeTexture~&(marchW, marchH, _GL_RGBA16F, 0, 0)
         oldCamera$ = "": haveCloud = 0: cap = 0: serial = -1
     END IF
@@ -804,6 +805,8 @@ SUB phDraw STATIC
     IF steps THEN
         phProgram = pDemod: _glUseProgram pDemod
         phTo tw, th, tBlur(0)
+        _glFramebufferTexture2D _GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT1, _GL_TEXTURE_2D, tForm, 0
+        _glDrawBuffers 2, _OFFSET(three())
         phTex 0, "lightTex", tAccum(now): phTex 1, "guideTex", tGuide(now): phTex 2, "albedoTex", tAlbedo(now)
         ph2f "passSize", tw, th
         phFill
@@ -812,7 +815,7 @@ SUB phDraw STATIC
         FOR i = 0 TO steps - 1
             dst = 1 - src
             phTo tw, th, tBlur(dst)
-            phTex 0, "lightTex", tBlur(src): phTex 1, "guideTex", tGuide(now): phTex 2, "albedoTex", tAlbedo(now)
+            phTex 0, "lightTex", tBlur(src): phTex 1, "shapeTex", tForm: phTex 2, "albedoTex", tAlbedo(now)
             ph2f "passSize", tw, th
             ph1i "stepSize", _SHL(1, i)
             phFill

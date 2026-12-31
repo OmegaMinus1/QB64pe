@@ -187,6 +187,7 @@ vec3 toScreen(vec3 c) { return pow(max(c, 0.0), vec3(1.0 / 2.2)); }
 
 // How far what the camera sees has moved since the last frame
 vec3 hasMoved;
+bool isMover;      // it's part of something which can
 
 bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
 {
@@ -197,7 +198,10 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
    vec3 painted = vec3(-1.0);
    s.lamp = -1;
    if (first)
+   {
       hasMoved = vec3(0.0);
+      isMover = false;
+   }
    if (groundMat >= 0 && d.z < 0.0 && o.z > 0.0 && -o.z / d.z < t)
    {
       t = -o.z / d.z;
@@ -235,6 +239,7 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
          if (first && sceneMoves != 0 && int(b.w) >= 4)
          {
             vec3 a0 = texelFetch(beforeTex, i * 3).xyz;
+            isMover = true;
             hasMoved = s.P - (a0 + texelFetch(beforeTex, i * 3 + 1).xyz * uv.x + texelFetch(beforeTex, i * 3 + 2).xyz * uv.y);
          }
       }
@@ -525,6 +530,7 @@ void main()
    ivec2 at = ivec2(gl_FragCoord.xy);
    rPixel = phMix2(uint(at.x), uint(at.y));
    hasMoved = vec3(0.0);
+   isMover = false;
    vec3 light = vec3(0.0);
    vec4 albedo = vec4(0.0);
    vec4 guide = vec4(0.0);
@@ -534,12 +540,16 @@ void main()
       vec4 g;
       vec4 a;
       vec3 kept = hasMoved;
+      bool keptMover = isMover;
       light += path(camEye.xyz, phRay((vec2(at) + vec2(rnd(0), rnd(1))) / passSize), g, a);
       albedo += a;
       if (i == 0)
          guide = g;
       else
+      {
          hasMoved = kept;
+         isMover = keptMover;
+      }
    }
    light /= float(samplesPerFrame);
    albedo /= float(samplesPerFrame);
@@ -572,8 +582,12 @@ void main()
                float w = (c.x == 1 ? f.x : 1.0 - f.x) * (c.y == 1 ? f.y : 1.0 - f.y);
                if (g.w < 0.0 || abs(g.w - far) > 0.02 * far + 0.02 || dot(g.xyz, guide.xyz) < 0.8)
                   continue;
+               // An arm is too near to the body to tell them apart by distance, but not by colour
+               vec4 was = texelFetch(oldAlbedoTex, q, 0);
+               if (isMover && dot(abs(was.rgb - albedo.rgb), vec3(1.0)) > 0.25)
+                  continue;
                old += texelFetch(oldAccumTex, q, 0) * w;
-               oldAlbedo += texelFetch(oldAlbedoTex, q, 0) * w;
+               oldAlbedo += was * w;
                sum += w;
             }
             if (sum > 0.05) { old /= sum; oldAlbedo /= sum; }
