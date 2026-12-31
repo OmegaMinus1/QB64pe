@@ -15,7 +15,7 @@ Paths are below `Templates/BaseGame/game/core/`. The `#include` lines are gone, 
 | `cloudsRead.glsl` | `postFX/scripts/Clouds/cloudsRead.hlsl` | |
 | `cloudsCommon.glsl` | `postFX/scripts/Clouds/cloudsCommon.hlsl` | Without the published noise formula, see below |
 | `cloudsPasses.glsl` | `postFX/scripts/Clouds/cloudsPasses.hlsl` | The camera comes without matrices |
-| `weatherMaterial.glsl` | `rendering/shaders/weatherMaterial.hlsl` | Only the seasons and the snow |
+| `weatherMaterial.glsl` | `rendering/shaders/weatherMaterial.hlsl` | Only the seasons, the snow and the sea ice, the ice with this library's own random numbers |
 | `skin.glsl` | `rendering/shaders/skinBufC.hlsl`, commit `a381ac614` | As GLSL, without tangents and morphed poses |
 
 ## Rewritten after the same author's C++ and shaders
@@ -29,14 +29,21 @@ These are new, but follow how TorquePhoton does it or use its numbers.
 | `trace.glsl` | `RT/rtPathTraceC.hlsl` |
 | `filter.glsl` | `RT/rtPathTraceFilterC.hlsl` |
 | Dual quaternions in `models.h` | `ts/tsDualQuat.h` |
+| Hills, plateaus, lakes, roads, rivers and paint in `terrain.bm`, and the ground's colors in `land.glsl` | BASV's World Builder: `SCULPT.BI`, `TERRAIN.BI`, `PAINT.BI`, `WORLDSCENE.BI` |
+| The seasons, snow, wetness and puddles in `terrain.bm` and `land.glsl` | World Builder's `SEASON.BI` and `WET.BI`, TorquePhoton's `weatherMaterial.hlsl`, `snowRoof.hlsl` and `snowCover.hlsl` |
+| How the editor `5_terrain.bas` works | World Builder's `SCULPT.BI`, `PAINT.BI`, `STAMP.BI` and `SCATTER.BI` |
+
+All of BASV's World Builder was committed by Matthew A Motsinger, too.
 
 TorquePhoton traces rays with the graphics card's ray tracing hardware through Vulkan. OpenGL has no access to that, so the search tree in `phBuild` and the way rays walk through it in `trace.glsl` were written for this library. So was `metaltrace.h`, which uses the hardware of Macs through Metal. Its shaders are the ones of this folder: `trace.glsl` is translated when the program starts, and the one for bending characters is `skin.glsl` rewritten.
 
 ## Written for this library
 
-`photon.bi`, `photon.bm`, `models.bi`, `models.bm`, the rest of `models.h`, `metaltrace.h`, the examples and `make_walker.py` with the `walker.glb` it makes, and in `shaders/`: `fill`, `refit`, `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
+`photon.bi`, `photon.bm`, `terrain.bi` and the rest of `terrain.bm` (the noise, the grids, how snow, water and leaves gather and go), how rays walk over the ground in `land.glsl`, `models.bi`, `models.bm`, the rest of `models.h`, `metaltrace.h`, the examples and `make_walker.py` with the `walker.glb` it makes, and in `shaders/`: `fill`, `refit`, `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
 
 Models are read with Assimp, which is not part of this folder and has [its own license](../../licenses/license_assimp.txt).
+
+BASV simplifies far meshes with meshoptimizer, which is by Arseny Kapoulkine. It's not used here: the ground has a coarse grid far away instead.
 
 ## Left out on purpose
 

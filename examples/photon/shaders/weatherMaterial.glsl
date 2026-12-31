@@ -73,4 +73,72 @@ float materialSnow(float4 p, float4 cover)
    return cover.x * high * smoothstep(0.42, 0.72, p.w + edge);
 }
 
+// Two random numbers for a cell. (Not TorquePhoton's, whose formula was published by others.)
+float2 wxHash2(float2 g)
+{
+   int2 c = int2(g);
+   return float2(phCell(c, 41u), phCell(c, 42u));
+}
+
+// Sea ice (WeatherState seaIce). ice: x how much of the sea has frozen (0 .. 1), y snow lying on it (0 .. 1).
+// p: world xy (m); depth: the water's depth under that point (m). Shallow water freezes first, so the ice grows
+// out from the shore, its edge broken into floes (cells about 7 m across, each freezing at its own depth).
+// Gives x how much ice (0 .. 1, soft over a few cm at the edge), y a crack between floes (0 .. 1), z the floe's
+// own shade (0 .. 1).
+float4 seaIceAt(float2 p, float depth, float4 ice)
+{
+   if (ice.x <= 0.0)
+      return float4(0.0, 0.0, 0.0, 0.0);
+   // Warped, so the cracks wander rather than run straight between cells
+   float2 q = p + float2(sin(p.y * 0.23 + sin(p.x * 0.11) * 2.0), sin(p.x * 0.19 - sin(p.y * 0.13) * 2.0)) * 2.2;
+   // Floes about 9 m across: f1 the nearest cell's centre, f2 the next; small cracks within them, 3 m
+   float f1 = 8.0, f2 = 8.0, id = 0.0, idB = 0.0;
+   float2 c = q / 9.0;
+   float2 ci = floor(c);
+   for (int y = -1; y <= 1; y++)
+      for (int x = -1; x <= 1; x++)
+      {
+         float2 g = ci + float2(x, y);
+         float2 h = wxHash2(g);
+         float d = distance(c, g + 0.1 + 0.8 * h);
+         if (d < f1) { f2 = f1; f1 = d; idB = id; id = h.x; }
+         else if (d < f2) { f2 = d; idB = h.x; }
+      }
+   float s1 = 8.0, s2 = 8.0;
+   float2 cs = q / 3.0;
+   float2 csi = floor(cs);
+   for (int y2 = -1; y2 <= 1; y2++)
+      for (int x2 = -1; x2 <= 1; x2++)
+      {
+         float2 g = csi + float2(x2, y2);
+         float d = distance(cs, g + 0.1 + 0.8 * wxHash2(g + 17.0));
+         if (d < s1) { s2 = s1; s1 = d; }
+         else if (d < s2) s2 = d;
+      }
+   // How far out it has frozen: the depth over (depth + 4 m), 0 at the shore and nearing 1 far out; each floe
+   // freezes a little sooner or later than the next, and the patches move the line in and out.
+   float u = depth / (depth + 4.0);
+   float reach = ice.x * 1.3 - 0.15 + (id - 0.5) * 0.3 + wxPatches(p) * 0.05;
+   float cover = smoothstep(0.0, 0.015, reach - u);
+   // The cracks: between floes each its own width and depth (some refrozen, faint), the small ones fainter still
+   float pairK = frac((id + idB) * 7.31);
+   float big = (1.0 - smoothstep(0.0, 0.02 + 0.04 * pairK, f2 - f1)) * (0.35 + 0.65 * pairK);
+   float small = (1.0 - smoothstep(0.0, 0.025, s2 - s1)) * 0.3 * smoothstep(0.3, 0.7, frac(id * 13.7 + s1));
+   // The floe's own shade, mottled within
+   float mottle = sin(p.x * 0.9 + sin(p.y * 0.7) * 1.5) * sin(p.y * 1.1 - p.x * 0.35) * 0.18
+                      + sin(p.x * 3.1 + p.y * 2.3) * 0.06;
+   // Where the ice broke up round them (w): a band some 0.7 m either side of the big cracks, less round the small
+   float zone = max((1.0 - smoothstep(0.0, 0.07 + 0.05 * pairK, f2 - f1)) * (0.45 + 0.55 * pairK),
+                          (1.0 - smoothstep(0.0, 0.12, s2 - s1)) * 0.5 * smoothstep(0.3, 0.7, frac(id * 13.7 + s1)));
+   return float4(cover, saturate(max(big, small)), saturate(id * 0.75 + 0.12 + mottle), zone);
+}
+
+// The ice's colour (sRGB): blue-white, each floe its own shade, dark along the cracks, white under snow.
+float3 seaIceColour(float3 at, float4 ice)
+{
+   float3 c = lerp(float3(0.44, 0.57, 0.66), float3(0.62, 0.72, 0.79), at.z);
+   c *= 1.0 - at.y * 0.6;
+   return lerp(c, float3(0.93, 0.95, 0.98), saturate(ice.y) * (1.0 - at.y * 0.7));
+}
+
 #endif

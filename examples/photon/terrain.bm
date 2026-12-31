@@ -1,0 +1,828 @@
+'Ground for Photon: include this at the very end of a program, in place of photon.bm. See terrain.bi and README.md.
+'
+'How the ground is made follows the BASV World Builder's WORLDSCENE.BI and SCULPT.BI, and how weather marks it its
+'SEASON.BI and WET.BI (Copyright (c) 2026 Omega / Matthew Adam Motsinger), and TorquePhoton's weatherState.cpp and
+'snowRoof.hlsl. Copyright (c) 2026 Matthew A Motsinger. MIT License, see SOURCES.md.
+$INCLUDEONCE
+
+'=== Shaping the ground =========================================================
+'Hills made of noise come first, then the shapes in the order they were made, each on the ground the ones before made.
+
+'Makes the ground from land.height, land.size, land.seed, land.seaOn, land.sea and all shapes: 512 x 512 metres around
+'0, 0 which can be changed, and hills to the horizon around them.
+SUB phTerrain
+    STATIC size AS SINGLE, seed AS LONG
+    DIM i AS LONG
+    IF phLandOn = 0 THEN
+        REDIM AS SINGLE phLandData(PHL_ALL * 4 - 1), phLandBase(PHL_TOPS), phLandH(PHL_TOPS)
+        REDIM AS SINGLE phRoof(PHL_C * PHL_C), phLeafFall(PHL_C * PHL_C), phFire(PHL_C * PHL_C)
+        size = 0
+    END IF
+    IF size <> land.size OR seed <> land.seed THEN
+        size = _MAX(land.size, 10): seed = land.seed: land.size = size
+        phLandNoise 0, PHL_N, PHL_CELL
+        phLandNoise PHL_FAR, PHL_F, PHL_FARCELL
+    END IF
+    phSettle 0
+    FOR i = 0 TO phShapes - 1: phShapeBox i: NEXT
+    phLandMake -1, 0, 0, PHL_F - 1, PHL_F - 1
+    phLandMake 0, 0, 0, PHL_N - 1, PHL_N - 1
+    phLandOn = -1
+END SUB
+
+'Adds a shape: a hill (h below 0 makes a hollow), a plateau h above the ground, a lake h deep, or a road, a river or paint,
+'which then need points. r is the radius or half of the width.
+FUNCTION phAddShape& (kind AS LONG, x AS SINGLE, y AS SINGLE, r AS SINGLE, h AS SINGLE)
+    DIM none AS phShapeType
+    IF phShapes > UBOUND(phShape) THEN REDIM _PRESERVE phShape(phShapes * 2) AS phShapeType
+    phShape(phShapes) = none
+    phShape(phShapes).kind = kind: phShape(phShapes).x = x: phShape(phShapes).y = y
+    phShape(phShapes).r = _MAX(r, .1): phShape(phShapes).h = h
+    phShape(phShapes).x0 = 1E9: phShape(phShapes).x1 = -1E9
+    phShape(phShapes).first = phPoints
+    phAddShape& = phShapes
+    phShapes = phShapes + 1
+END FUNCTION
+
+'Adds a point to the end of a road, a river or paint.
+SUB phAddPoint (shape AS LONG, x AS SINGLE, y AS SINGLE)
+    DIM AS LONG i, at
+    IF phPoints > UBOUND(phPoint) THEN REDIM _PRESERVE phPoint(phPoints * 2) AS phPointType
+    at = phShape(shape).first + phShape(shape).count
+    FOR i = phPoints TO at + 1 STEP -1: phPoint(i) = phPoint(i - 1): NEXT
+    phPoint(at).x = x: phPoint(at).y = y: phPoint(at).z = 0
+    phPoints = phPoints + 1
+    phShape(shape).count = phShape(shape).count + 1
+    FOR i = 0 TO phShapes - 1
+        IF i <> shape AND phShape(i).first >= at THEN phShape(i).first = phShape(i).first + 1
+    NEXT
+END SUB
+
+'Takes the last point away.
+SUB phDropPoint (shape AS LONG)
+    DIM AS LONG i, at
+    IF phShape(shape).count = 0 THEN EXIT SUB
+    at = phShape(shape).first + phShape(shape).count - 1
+    FOR i = at TO phPoints - 2: phPoint(i) = phPoint(i + 1): NEXT
+    phPoints = phPoints - 1
+    phShape(shape).count = phShape(shape).count - 1
+    FOR i = 0 TO phShapes - 1
+        IF phShape(i).first > at THEN phShape(i).first = phShape(i).first - 1
+    NEXT
+END SUB
+
+'Makes the ground again where a shape was and is now. Call it after changing one.
+SUB phShapeChanged (shape AS LONG)
+    DIM AS LONG i, k, moved
+    DIM AS SINGLE x0, y0, x1, y1
+    DIM z(phPoints + phShapes) AS SINGLE
+    IF phLandOn = 0 THEN EXIT SUB
+    x0 = phShape(shape).x0: y0 = phShape(shape).y0: x1 = phShape(shape).x1: y1 = phShape(shape).y1
+    'shapes after it stand on its ground, so they may move, too
+    FOR i = 0 TO phPoints - 1: z(i) = phPoint(i).z: NEXT
+    FOR i = 0 TO phShapes - 1: z(phPoints + i) = phShape(i).z: NEXT
+    phSettle shape
+    FOR i = shape TO phShapes - 1
+        moved = (i = shape) OR ABS(phShape(i).z - z(phPoints + i)) > .001
+        FOR k = phShape(i).first TO phShape(i).first + phShape(i).count - 1
+            IF ABS(phPoint(k).z - z(k)) > .001 THEN moved = -1
+        NEXT
+        IF moved THEN
+            phShapeBox i
+            x0 = _MIN(x0, phShape(i).x0): y0 = _MIN(y0, phShape(i).y0): x1 = _MAX(x1, phShape(i).x1): y1 = _MAX(y1, phShape(i).y1)
+        END IF
+    NEXT
+    phLandRegion x0, y0, x1, y1
+END SUB
+
+'After phAddPoint to paint: only its end has to be made again.
+SUB phPaintGrown (shape AS LONG)
+    DIM k AS LONG, r AS SINGLE
+    phShapeBox shape
+    k = phShape(shape).first + phShape(shape).count - 1: r = phShape(shape).r
+    IF phShape(shape).count > 1 THEN
+        phLandRegion _MIN(phPoint(k).x, phPoint(k - 1).x) - r, _MIN(phPoint(k).y, phPoint(k - 1).y) - r, _MAX(phPoint(k).x, phPoint(k - 1).x) + r, _MAX(phPoint(k).y, phPoint(k - 1).y) + r
+    ELSE
+        phLandRegion phPoint(k).x - r, phPoint(k).y - r, phPoint(k).x + r, phPoint(k).y + r
+    END IF
+END SUB
+
+SUB phRemoveShape (shape AS LONG)
+    DIM i AS LONG
+    DIM AS SINGLE x0, y0, x1, y1
+    x0 = phShape(shape).x0: y0 = phShape(shape).y0: x1 = phShape(shape).x1: y1 = phShape(shape).y1
+    DO WHILE phShape(shape).count: phDropPoint shape: LOOP
+    FOR i = shape TO phShapes - 2: phShape(i) = phShape(i + 1): NEXT
+    phShapes = phShapes - 1
+    IF phLandOn = 0 THEN EXIT SUB
+    phLandRegion x0, y0, x1, y1
+    IF shape < phShapes THEN phShapeChanged shape
+END SUB
+
+'The ground's height, without snow. Outside of the near grid it's that of its edge.
+FUNCTION phHeight (x AS SINGLE, y AS SINGLE)
+    phHeight = phLandRead(phLandH(), x, y)
+END FUNCTION
+
+'How much snow lies at a place: 0 to 1, a little more in drifts.
+FUNCTION phSnowAt (x AS SINGLE, y AS SINGLE)
+    IF phLandOn THEN phSnowAt = phLandData((PHL_COVER + _CLAMP(CLNG(y) + PHL_C \ 2, 0, PHL_C - 1) * PHL_C + _CLAMP(CLNG(x) + PHL_C \ 2, 0, PHL_C - 1)) * 4)
+END FUNCTION
+
+'The level of water at a place, or -1000 if there is none.
+FUNCTION phWaterAt (x AS SINGLE, y AS SINGLE)
+    DIM AS LONG at
+    phWaterAt = -1000
+    IF phLandOn = 0 THEN EXIT FUNCTION
+    at = _CLAMP(CLNG(y / PHL_CELL) + PHL_N \ 2, 0, PHL_N - 1) * PHL_N + _CLAMP(CLNG(x / PHL_CELL) + PHL_N \ 2, 0, PHL_N - 1)
+    IF phLandData(at * 4 + 1) > phLandH(at) THEN phWaterAt = phLandData(at * 4 + 1)
+END FUNCTION
+
+'How steep the ground is, in degrees.
+FUNCTION phSteep (x AS SINGLE, y AS SINGLE)
+    DIM AS SINGLE a, b
+    a = phHeight(x + .5, y) - phHeight(x - .5, y): b = phHeight(x, y + .5) - phHeight(x, y - .5)
+    phSteep = _R2D(ATN(SQR(a * a + b * b)))
+END FUNCTION
+
+'How much of the ground at a place is covered by something on which nothing grows, 0 to 1: a road, or other paint than grass.
+FUNCTION phBareAt (x AS SINGLE, y AS SINGLE)
+    DIM laid AS LONG
+    IF phLandOn = 0 THEN EXIT FUNCTION
+    laid = phLandData((_CLAMP(CLNG(y / PHL_CELL) + PHL_N \ 2, 0, PHL_N - 1) * PHL_N + _CLAMP(CLNG(x / PHL_CELL) + PHL_N \ 2, 0, PHL_N - 1)) * 4 + 3)
+    phBareAt = ((laid AND 255) - laid \ 256) / 255
+END FUNCTION
+
+'Finds where a ray from x, y, z along dx, dy, dz meets the near ground, and moves x, y, z there. Is 0 if it doesn't.
+'before: only the ground which shapes before this one made, so a hill can be dragged without climbing itself. -1 for all.
+FUNCTION phPick& (x AS SINGLE, y AS SINGLE, z AS SINGLE, dx AS SINGLE, dy AS SINGLE, dz AS SINGLE, before AS LONG)
+    DIM AS SINGLE t, gap, last, h
+    DIM k AS LONG
+    IF phLandOn = 0 THEN EXIT FUNCTION
+    FOR k = 1 TO 4000
+        IF before < 0 THEN h = phHeight(x + dx * t, y + dy * t) ELSE h = phHeightBefore(x + dx * t, y + dy * t, before)
+        gap = z + dz * t - h
+        IF gap <= 0 THEN
+            IF k > 1 THEN t = last + (t - last) * phPick2(last, t, gap)
+            x = x + dx * t: y = y + dy * t
+            IF before < 0 THEN z = phHeight(x, y) ELSE z = phHeightBefore(x, y, before)
+            phPick& = ABS(x) < PHL_N * PHL_CELL / 2 AND ABS(y) < PHL_N * PHL_CELL / 2
+            EXIT FUNCTION
+        END IF
+        last = t: phPickGap = gap
+        t = t + _MAX(gap * .4, .1)
+        IF t > 1500 THEN EXIT FUNCTION
+    NEXT
+END FUNCTION
+FUNCTION phPick2 (a AS SINGLE, b AS SINGLE, gap AS SINGLE) 'how far between the last two places
+    IF b > a AND phPickGap > gap THEN phPick2 = phPickGap / (phPickGap - gap)
+END FUNCTION
+
+'--- the library's own part of it ---
+
+FUNCTION phLandRead (from() AS SINGLE, x AS SINGLE, y AS SINGLE)
+    DIM AS SINGLE u, v
+    DIM AS LONG i, j, k
+    IF phLandOn = 0 AND UBOUND(from) = 0 THEN EXIT FUNCTION
+    $CHECKING:OFF
+    u = _CLAMP(x / PHL_CELL + PHL_N / 2, 0, PHL_N - 1.001): v = _CLAMP(y / PHL_CELL + PHL_N / 2, 0, PHL_N - 1.001)
+    i = INT(u): j = INT(v): u = u - i: v = v - j: k = j * PHL_N + i
+    phLandRead = (from(k) * (1 - u) + from(k + 1) * u) * (1 - v) + (from(k + PHL_N) * (1 - u) + from(k + PHL_N + 1) * u) * v
+    $CHECKING:ON
+END FUNCTION
+
+FUNCTION phFalloff (u AS SINGLE) 'Wyvill's: 1 at 0 and 0 from 1 on, smooth at both ends
+    DIM a AS SINGLE
+    IF u >= 1 THEN EXIT FUNCTION
+    a = 1 - u * u: phFalloff = a * a * a
+END FUNCTION
+
+FUNCTION phShoulder (i AS LONG) 'how far a road's sides or a river's banks reach past it
+    IF phShape(i).kind = PH_ROAD THEN phShoulder = _MAX(8, 3 * phShape(i).r)
+    IF phShape(i).kind = PH_RIVER THEN phShoulder = _MAX(4, 2 * phShape(i).r)
+END FUNCTION
+
+'The height which the shapes before number limit make.
+FUNCTION phHeightBefore (x AS SINGLE, y AS SINGLE, limit AS LONG)
+    DIM AS LONG i, k
+    DIM AS SINGLE f, d, a, r, best, z, u, dx, dy, ex, ey
+    f = phLandRead(phLandBase(), x, y) * land.height
+    $CHECKING:OFF
+    FOR i = 0 TO limit - 1
+        r = phShape(i).r
+        SELECT CASE phShape(i).kind
+            CASE PH_HILL, PH_PLATEAU, PH_LAKE
+                dx = x - phShape(i).x: dy = y - phShape(i).y: d = SQR(dx * dx + dy * dy)
+                IF d < r THEN
+                    IF phShape(i).kind = PH_HILL THEN
+                        f = f + phShape(i).h * phFalloff(d / r)
+                    ELSE
+                        a = phFalloff(_MAX(0, d - r * .5) / (r * .5))
+                        IF phShape(i).kind = PH_LAKE THEN z = phShape(i).z - phShape(i).h ELSE z = phShape(i).z + phShape(i).h
+                        f = f + a * (z - f)
+                    END IF
+                END IF
+            CASE PH_ROAD, PH_RIVER
+                best = 1E30
+                FOR k = phShape(i).first TO phShape(i).first + phShape(i).count - 2
+                    dx = phPoint(k + 1).x - phPoint(k).x: dy = phPoint(k + 1).y - phPoint(k).y
+                    u = _CLAMP(((x - phPoint(k).x) * dx + (y - phPoint(k).y) * dy) / _MAX(dx * dx + dy * dy, .0001), 0, 1)
+                    ex = x - phPoint(k).x - dx * u: ey = y - phPoint(k).y - dy * u
+                    d = ex * ex + ey * ey
+                    IF d < best THEN best = d: z = phPoint(k).z + (phPoint(k + 1).z - phPoint(k).z) * u
+                NEXT
+                best = SQR(best)
+                a = phFalloff(_MAX(0, best - r) / phShoulder(i))
+                IF phShape(i).kind = PH_RIVER THEN z = z - phShape(i).h * phFalloff(best / r)
+                f = f + a * (z - f)
+        END SELECT
+    NEXT
+    $CHECKING:ON
+    phHeightBefore = f
+END FUNCTION
+
+'From shape i on, all take their heights again from the ground the shapes before them make: a plateau's, a line's points
+'(a river's never climb), and a lake's water, which is a little below the lowest place around it, so it never spills.
+SUB phSettle (i AS LONG)
+    DIM AS LONG j, k
+    DIM z AS SINGLE
+    FOR j = i TO phShapes - 1
+        SELECT CASE phShape(j).kind
+            CASE PH_PLATEAU: phShape(j).z = phHeightBefore(phShape(j).x, phShape(j).y, j)
+            CASE PH_LAKE
+                z = 1E30
+                FOR k = 0 TO 23
+                    z = _MIN(z, phHeightBefore(phShape(j).x + COS(k * .2617994) * phShape(j).r, phShape(j).y + SIN(k * .2617994) * phShape(j).r, j))
+                NEXT
+                phShape(j).z = z - .3
+            CASE PH_ROAD, PH_RIVER
+                FOR k = phShape(j).first TO phShape(j).first + phShape(j).count - 1
+                    phPoint(k).z = phHeightBefore(phPoint(k).x, phPoint(k).y, j)
+                    IF phShape(j).kind = PH_RIVER AND k > phShape(j).first THEN phPoint(k).z = _MIN(phPoint(k).z, phPoint(k - 1).z)
+                NEXT
+        END SELECT
+    NEXT
+END SUB
+
+SUB phShapeBox (i AS LONG) 'the square it changes
+    DIM k AS LONG, reach AS SINGLE
+    reach = phShape(i).r + phShoulder(i)
+    IF phShape(i).kind <= PH_LAKE THEN
+        phShape(i).x0 = phShape(i).x - reach: phShape(i).x1 = phShape(i).x + reach
+        phShape(i).y0 = phShape(i).y - reach: phShape(i).y1 = phShape(i).y + reach
+    ELSE
+        phShape(i).x0 = 1E9: phShape(i).y0 = 1E9: phShape(i).x1 = -1E9: phShape(i).y1 = -1E9
+        FOR k = phShape(i).first TO phShape(i).first + phShape(i).count - 1
+            phShape(i).x0 = _MIN(phShape(i).x0, phPoint(k).x - reach): phShape(i).x1 = _MAX(phShape(i).x1, phPoint(k).x + reach)
+            phShape(i).y0 = _MIN(phShape(i).y0, phPoint(k).y - reach): phShape(i).y1 = _MAX(phShape(i).y1, phPoint(k).y + reach)
+        NEXT
+    END IF
+END SUB
+
+SUB phLandRegion (x0 AS SINGLE, y0 AS SINGLE, x1 AS SINGLE, y1 AS SINGLE)
+    IF x1 < x0 THEN EXIT SUB
+    phLandMake -1, INT(x0 / PHL_FARCELL) + PHL_F / 2, INT(y0 / PHL_FARCELL) + PHL_F / 2, INT(x1 / PHL_FARCELL) + PHL_F / 2 + 1, INT(y1 / PHL_FARCELL) + PHL_F / 2 + 1
+    phLandMake 0, INT(x0 / PHL_CELL) + PHL_N / 2, INT(y0 / PHL_CELL) + PHL_N / 2, INT(x1 / PHL_CELL) + PHL_N / 2 + 1, INT(y1 / PHL_CELL) + PHL_N / 2 + 1
+END SUB
+
+'Five layers of gradient noise, each half as wide and high as the one before.
+SUB phLandNoise (at AS LONG, n AS LONG, cell AS SINGLE)
+    DIM AS LONG i, j, k, o, ix, iy, a, b, c, d, r
+    DIM AS SINGLE f, peak, fx, fy, u, v, p, q
+    DIM AS DOUBLE x, y, x0, y0
+    DIM mixed(513) AS LONG, gx(255) AS SINGLE, gy(255) AS SINGLE
+    $CHECKING:OFF
+    r = 1
+    FOR i = 0 TO 255: mixed(i) = i: gx(i) = COS(i * .0245437): gy(i) = SIN(i * .0245437): NEXT
+    FOR i = 255 TO 1 STEP -1
+        r = (r * 1103 + 377) MOD 65521
+        SWAP mixed(i), mixed(r MOD (i + 1))
+    NEXT
+    FOR i = 256 TO 513: mixed(i) = mixed(i - 256): NEXT
+    x0 = land.seed * 17.31# - n / 2 * cell / land.size: y0 = -land.seed * 11.07# - n / 2 * cell / land.size
+    f = 1: peak = 1
+    FOR o = 1 TO 5
+        FOR j = 0 TO n - 1
+            y = (y0 + j * cell / land.size) * f: iy = INT(y): fy = y - iy: iy = iy AND 255
+            v = fy * fy * fy * (fy * (fy * 6 - 15) + 10)
+            k = at + j * n
+            FOR i = 0 TO n - 1
+                x = (x0 + i * cell / land.size) * f: ix = INT(x)
+                fx = x - ix: ix = ix AND 255
+                u = fx * fx * fx * (fx * (fx * 6 - 15) + 10)
+                a = mixed(mixed(ix) + iy): b = mixed(mixed(ix + 1) + iy): c = mixed(mixed(ix) + iy + 1): d = mixed(mixed(ix + 1) + iy + 1)
+                p = gx(a) * fx + gy(a) * fy: p = p + (gx(b) * (fx - 1) + gy(b) * fy - p) * u
+                q = gx(c) * fx + gy(c) * (fy - 1): q = q + (gx(d) * (fx - 1) + gy(d) * (fy - 1) - q) * u
+                IF o = 1 THEN phLandBase(k) = peak * (p + (q - p) * v) ELSE phLandBase(k) = phLandBase(k) + peak * (p + (q - p) * v)
+                k = k + 1
+            NEXT
+        NEXT
+        f = f * 2: peak = peak * .5
+    NEXT
+    $CHECKING:ON
+END SUB
+
+'Makes a part of a grid again: its heights, water and paint.
+SUB phLandMake (far AS LONG, fromI AS LONG, fromJ AS LONG, toI AS LONG, toJ AS LONG)
+    DIM AS LONG ia, ja, ib, jb, i, j, k, n, at, w, s, kind, a, b, c, d, p, q, a2, b2, c2, d2, across, m
+    DIM AS SINGLE cell, x, y, dx, dy, dd, rr, r, u, v, peak, level, reach, side, z, ex, ey, long2, t, cr, cg, cb, grassy, f
+    IF far THEN n = PHL_F: cell = PHL_FARCELL: at = PHL_FAR ELSE n = PHL_N: cell = PHL_CELL
+    ia = _MAX(fromI, 0): ja = _MAX(fromJ, 0): ib = _MIN(toI, n - 1): jb = _MIN(toJ, n - 1)
+    IF ia > ib OR ja > jb THEN EXIT SUB
+    $CHECKING:OFF
+    w = ib - ia + 1: m = w * (jb - ja + 1)
+    REDIM AS SINGLE h(m), water(m), pr(m), pg(m), pb(m), laid(m), grass(m)
+    FOR j = ja TO jb
+        k = (j - ja) * w: q = at + j * n + ia
+        FOR i = 0 TO w - 1: h(k + i) = phLandBase(q + i) * land.height: water(k + i) = -1000: NEXT
+    NEXT
+
+    FOR s = 0 TO phShapes - 1
+        kind = phShape(s).kind: r = phShape(s).r: peak = phShape(s).h: level = phShape(s).z
+        IF far AND kind >= PH_ROAD AND r < 8 THEN _CONTINUE 'too narrow for the far grid
+        a = _MAX(ia, INT(phShape(s).x0 / cell) + n \ 2): b = _MIN(ib, INT(phShape(s).x1 / cell) + n \ 2 + 1)
+        c = _MAX(ja, INT(phShape(s).y0 / cell) + n \ 2): d = _MIN(jb, INT(phShape(s).y1 / cell) + n \ 2 + 1)
+        IF a > b OR c > d THEN _CONTINUE
+        IF kind <= PH_LAKE THEN
+            rr = r * r
+            FOR j = c TO d
+                dy = (j - n / 2) * cell - phShape(s).y: k = (j - ja) * w + a - ia
+                FOR i = a TO b
+                    dx = (i - n / 2) * cell - phShape(s).x: dd = dx * dx + dy * dy
+                    IF dd < rr THEN
+                        IF kind = PH_HILL THEN
+                            u = 1 - dd / rr: h(k) = h(k) + peak * u * u * u
+                        ELSE
+                            u = SQR(dd) / r * 2 - 1: v = 1: IF u > 0 THEN u = 1 - u * u: v = u * u * u
+                            IF kind = PH_PLATEAU THEN
+                                h(k) = h(k) + v * (level + peak - h(k))
+                            ELSE
+                                h(k) = h(k) + v * (level - peak - h(k))
+                                water(k) = _MAX(water(k), level)
+                                t = _CLAMP((level + .15 - h(k)) / .6, 0, 1)
+                                IF t > 0 THEN cr = .17: cg = .145: cb = .095: grassy = 0: GOSUB lay
+                            END IF
+                        END IF
+                    END IF
+                    k = k + 1
+                NEXT
+            NEXT
+            _CONTINUE
+        END IF
+
+        'a line: how far each place is from it, and its height there
+        across = b - a + 1
+        REDIM AS SINGLE dist(across * (d - c + 1)), lineZ(across * (d - c + 1))
+        FOR k = 0 TO across * (d - c + 1): dist(k) = 1E30: NEXT
+        side = phShoulder(s): reach = r + side
+        FOR p = phShape(s).first TO phShape(s).first + _MAX(phShape(s).count - 2, 0)
+            q = p: IF phShape(s).count > 1 THEN q = p + 1
+            x = phPoint(p).x: y = phPoint(p).y: ex = phPoint(q).x - x: ey = phPoint(q).y - y: long2 = _MAX(ex * ex + ey * ey, .0001)
+            a2 = _MAX(a, INT((x + _MIN(ex, 0) - reach) / cell) + n \ 2): b2 = _MIN(b, INT((x + _MAX(ex, 0) + reach) / cell) + n \ 2 + 1)
+            c2 = _MAX(c, INT((y + _MIN(ey, 0) - reach) / cell) + n \ 2): d2 = _MIN(d, INT((y + _MAX(ey, 0) + reach) / cell) + n \ 2 + 1)
+            FOR j = c2 TO d2
+                dy = (j - n / 2) * cell - y: k = (j - c) * across + a2 - a
+                FOR i = a2 TO b2
+                    dx = (i - n / 2) * cell - x
+                    u = (dx * ex + dy * ey) / long2: IF u < 0 THEN u = 0 ELSE IF u > 1 THEN u = 1
+                    dd = (dx - ex * u) * (dx - ex * u) + (dy - ey * u) * (dy - ey * u)
+                    IF dd < dist(k) THEN dist(k) = dd: lineZ(k) = phPoint(p).z + (phPoint(q).z - phPoint(p).z) * u
+                    k = k + 1
+                NEXT
+            NEXT
+        NEXT
+        grassy = 0
+        IF kind = PH_ROAD THEN cr = .42: cg = .39: cb = .33
+        IF kind = PH_RIVER THEN cr = .17: cg = .145: cb = .095
+        IF kind = PH_PAINT THEN
+            SELECT CASE peak
+                CASE 0: grassy = -1 'takes away what is there
+                CASE PH_GRASS: cr = .13: cg = .27: cb = .07: grassy = 1
+                CASE PH_DIRT: cr = .26: cg = .19: cb = .11
+                CASE PH_ROCK: cr = .33: cg = .32: cb = .3
+                CASE PH_GRAVEL: cr = .42: cg = .39: cb = .33
+                CASE PH_SAND: cr = .62: cg = .53: cb = .36
+                CASE ELSE: cr = .93: cg = .95: cb = .98
+            END SELECT
+        END IF
+        FOR j = c TO d
+            q = (j - c) * across: k = (j - ja) * w + a - ia
+            FOR i = a TO b
+                IF dist(q) < reach * reach THEN
+                    dd = SQR(dist(q)): t = 0
+                    IF kind = PH_PAINT THEN
+                        t = _CLAMP((r - dd) / (r * .45), 0, 1): t = t * t * (3 - 2 * t)
+                    ELSE
+                        v = 1: IF dd > r THEN u = (dd - r) / side: u = 1 - u * u: v = u * u * u
+                        z = lineZ(q)
+                        IF kind = PH_ROAD THEN
+                            h(k) = h(k) + v * (z - h(k)): t = _CLAMP((r + .3 - dd) / .6, 0, 1)
+                        ELSE
+                            IF dd < r THEN
+                                u = 1 - dd * dd / (r * r)
+                                water(k) = _MAX(water(k), z - peak * .25)
+                                h(k) = h(k) + v * (z - peak * u * u * u - h(k))
+                                t = _CLAMP(u * 4, 0, 1)
+                            ELSE
+                                h(k) = h(k) + v * (z - h(k))
+                            END IF
+                        END IF
+                    END IF
+                    IF t > 0 THEN GOSUB lay
+                END IF
+                q = q + 1: k = k + 1
+            NEXT
+        NEXT
+    NEXT
+
+    'the near grid's edge goes over into the far one
+    IF far = 0 THEN
+        FOR j = ja TO jb
+            k = (j - ja) * w
+            FOR i = ia TO ib
+                q = _MIN(_MIN(i, n - 1 - i), _MIN(j, n - 1 - j))
+                IF q < 64 THEN
+                    x = (i - n / 2) * cell / PHL_FARCELL + PHL_F / 2: y = (j - n / 2) * cell / PHL_FARCELL + PHL_F / 2
+                    a = INT(x): b = INT(y): x = x - a: y = y - b: a = PHL_FAR + b * PHL_F + a
+                    f = (phLandH(a) * (1 - x) + phLandH(a + 1) * x) * (1 - y) + (phLandH(a + PHL_F) * (1 - x) + phLandH(a + PHL_F + 1) * x) * y
+                    t = q / 64: t = t * t * (3 - 2 * t)
+                    h(k) = f + (h(k) - f) * t
+                END IF
+                k = k + 1
+            NEXT
+        NEXT
+    END IF
+
+    f = -1000: IF land.seaOn THEN f = land.sea
+    FOR j = ja TO jb
+        k = (j - ja) * w: q = at + j * n + ia
+        FOR i = ia TO ib
+            phLandH(q) = h(k)
+            phLandData(q * 4) = h(k): phLandData(q * 4 + 1) = _MAX(water(k), f)
+            phLandData(q * 4 + 2) = INT(_MIN(pr(k), 1) * 255 + .5) + INT(_MIN(pg(k), 1) * 255 + .5) * 256 + INT(_MIN(pb(k), 1) * 255 + .5) * 65536
+            phLandData(q * 4 + 3) = INT(laid(k) * 255 + .5) + INT(grass(k) * 255 + .5) * 256
+            k = k + 1: q = q + 1
+        NEXT
+    NEXT
+    IF far = 0 THEN phLandLift ia, ja, ib, jb
+    phLandMark at + ja * n + ia, (jb - ja) * n + w
+    phLandTops far, ia, ja, ib, jb
+    phLandEdited = -1
+    $CHECKING:ON
+    EXIT SUB
+
+    lay: 'paint over what is there: t how much
+    IF grassy < 0 THEN
+        pr(k) = pr(k) * (1 - t): pg(k) = pg(k) * (1 - t): pb(k) = pb(k) * (1 - t): laid(k) = laid(k) * (1 - t): grass(k) = grass(k) * (1 - t)
+        RETURN
+    END IF
+    pr(k) = pr(k) * (1 - t) + cr * t: pg(k) = pg(k) * (1 - t) + cg * t: pb(k) = pb(k) * (1 - t) + cb * t
+    laid(k) = laid(k) * (1 - t) + t: grass(k) = grass(k) * (1 - t) + grassy * t
+    RETURN
+END SUB
+
+'Lifts a part of the near ground by the snow on it. Softly, because the snow's cells are twice as big: a point on a cell
+'gets some of the neighbors' snow, too, and one between two cells half of each.
+SUB phLandLift (ia AS LONG, ja AS LONG, ib AS LONG, jb AS LONG)
+    DIM AS LONG i, j, k, c, down, up
+    DIM AS SINGLE deep, ofDown, ofUp, snow(-1 TO PHL_C)
+    $CHECKING:OFF
+    deep = land.snowDeep / 16
+    FOR j = ja TO jb
+        up = 0: IF j < PHL_N - 2 THEN up = PHL_C * 4
+        down = 0: IF j > 1 THEN down = -PHL_C * 4
+        IF j AND 1 THEN ofDown = 0: ofUp = 2 ELSE ofDown = 1: ofUp = 1
+        FOR i = _MAX(ia \ 2 - 1, 0) TO _MIN(ib \ 2 + 1, PHL_C - 1)
+            c = (PHL_COVER + (j \ 2) * PHL_C + i) * 4
+            snow(i) = (phLandData(c + down) * ofDown + phLandData(c) * 2 + phLandData(c + up) * ofUp) * deep
+        NEXT
+        snow(-1) = snow(0): snow(PHL_C) = snow(PHL_C - 1)
+        k = j * PHL_N + ia
+        FOR i = ia TO ib
+            c = i \ 2
+            IF i AND 1 THEN
+                phLandData(k * 4) = phLandH(k) + (snow(c) + snow(c + 1)) * 2
+            ELSE
+                phLandData(k * 4) = phLandH(k) + snow(c - 1) + 2 * snow(c) + snow(c + 1)
+            END IF
+            k = k + 1
+        NEXT
+    NEXT
+    $CHECKING:ON
+END SUB
+
+'The highest places in squares of 2, 4, 8 ... cells, where a part has changed.
+SUB phLandTops (far AS LONG, fromI AS LONG, fromJ AS LONG, toI AS LONG, toJ AS LONG)
+    DIM AS LONG n, at, from, i, j, k, p, q, a, b, c, d, g, below
+    DIM AS SINGLE summit
+    $CHECKING:OFF
+    IF far THEN n = PHL_F: from = PHL_FAR: at = PHL_FARTOPS ELSE n = PHL_N: at = PHL_TOPS
+    a = _MAX(fromI - 1, 0) \ 2: b = toI \ 2: c = _MAX(fromJ - 1, 0) \ 2: d = toJ \ 2
+    g = n \ 4
+    FOR j = c TO d 'the first from the points themselves: 3 x 3 for each
+        FOR i = a TO b
+            summit = -1E30
+            FOR q = 2 * j TO _MIN(2 * j + 2, n - 1)
+                k = (from + q * n + 2 * i) * 4
+                FOR p = 2 * i TO _MIN(2 * i + 2, n - 1)
+                    IF phLandH(k \ 4) > summit THEN summit = phLandH(k \ 4)
+                    IF phLandData(k + 1) > summit THEN summit = phLandData(k + 1)
+                    k = k + 4
+                NEXT
+            NEXT
+            phLandData((at + (j \ 2) * g + i \ 2) * 4 + (i AND 1) + (j AND 1) * 2) = summit
+        NEXT
+    NEXT
+    phLandMark at + (c \ 2) * g + a \ 2, (d \ 2 - c \ 2) * g + b \ 2 - a \ 2 + 1
+    DO WHILE g > 1
+        below = at: at = at + g * g
+        a = a \ 2: b = b \ 2: c = c \ 2: d = d \ 2
+        FOR j = c TO d
+            FOR i = a TO b
+                k = (below + j * g + i) * 4
+                summit = _MAX(_MAX(phLandData(k), phLandData(k + 1)), _MAX(phLandData(k + 2), phLandData(k + 3)))
+                phLandData((at + (j \ 2) * (g \ 2) + i \ 2) * 4 + (i AND 1) + (j AND 1) * 2) = summit
+            NEXT
+        NEXT
+        g = g \ 2
+        phLandMark at + (c \ 2) * g + a \ 2, (d \ 2 - c \ 2) * g + b \ 2 - a \ 2 + 1
+    LOOP
+    $CHECKING:ON
+END SUB
+
+SUB phLandMark (from AS LONG, count AS LONG) 'what the graphics card has to be given again
+    DIM last AS LONG
+    $CHECKING:OFF
+    'so no picture comes in between, which would take the list away
+    last = phLandDirties - 1
+    IF last >= 0 THEN 'a few big pieces are much faster than many small ones
+        IF from >= phLandDirty(last, 0) AND from <= phLandDirty(last, 0) + phLandDirty(last, 1) + 2 * PHL_N THEN
+            phLandDirty(last, 1) = _MAX(phLandDirty(last, 1), from + count - phLandDirty(last, 0))
+            EXIT SUB
+        END IF
+    END IF
+    IF phLandDirties > UBOUND(phLandDirty) THEN
+        phLandDirties = 0: phLandDirty(0, 0) = 0: phLandDirty(0, 1) = PHL_ALL
+    ELSE
+        phLandDirty(phLandDirties, 0) = from: phLandDirty(phLandDirties, 1) = count
+    END IF
+    phLandDirties = phLandDirties + 1
+    $CHECKING:ON
+END SUB
+
+'=== Weather leaves its marks ===================================================
+
+'Degrees at height 0 by the season, from 22 in summer to -4 in winter.
+FUNCTION phWarmth (season AS SINGLE)
+    phWarmth = 9 + 13 * COS((season - 1.15) * 1.5707963)
+END FUNCTION
+
+'Lets the weather as it is now go on for so many seconds at once, for example to begin with snow.
+SUB phLandWait (seconds AS SINGLE)
+    DIM AS LONG i, n
+    DIM AS SINGLE precip
+    IF phLandOn = 0 THEN EXIT SUB
+    n = _MAX(1, INT(seconds / 3)): precip = phStep(.45, 1, ph.weather)
+    phLandBusy = -1 'the pictures drawn meanwhile leave the weather alone
+    FOR i = 1 TO n
+        phLandClock = phLandClock + seconds / n
+        phLandWeather PHL_C + PHL_F, seconds / n, precip, 0, 0, 0
+        phLandFreeze seconds / n, precip
+    NEXT
+    phLandBusy = 0
+    phLandLift 0, 0, PHL_N - 1, PHL_N - 1
+    phLandMark 0, PHL_N * PHL_N
+    phLandEdited = -1
+END SUB
+
+'What stands above the ground: roofs and trees keep snow and rain off, leafy trees drop leaves, and lamps and fires melt
+'snow. phBuild calls it.
+SUB phLandShelter
+    DIM AS LONG i, j, k, n, a, b, c, d, p, leafy
+    DIM AS SINGLE x, y, z, r, reach, dx, dy, dd, area, u, v, g, bright
+    IF phLandOn = 0 THEN EXIT SUB
+    $CHECKING:OFF
+    REDIM AS SINGLE phRoof(PHL_C * PHL_C), phLeafFall(PHL_C * PHL_C), phFire(PHL_C * PHL_C)
+    n = ph.things - phMovers
+    FOR i = 0 TO n - 1
+        x = phSorted(i).ax + PHL_C / 2: y = phSorted(i).ay + PHL_C / 2: z = phSorted(i).az
+        IF CLNG(phSorted(i).kind) AND 1 THEN
+            r = phSorted(i).bx
+            IF x < 1 OR y < 1 OR x > PHL_C - 2 OR y > PHL_C - 2 THEN _CONTINUE
+            IF z - r < phLandH(CLNG(y * 2) * PHL_N + CLNG(x * 2)) + .7 THEN _CONTINUE
+            leafy = phMat(phSorted(i).mat).leafy > .5
+            reach = r + .5: IF leafy THEN reach = r * 1.4 + 1.5
+            a = _MAX(0, INT(x - reach)): b = _MIN(PHL_C - 1, INT(x + reach) + 1): c = _MAX(0, INT(y - reach)): d = _MIN(PHL_C - 1, INT(y + reach) + 1)
+            FOR j = c TO d
+                k = j * PHL_C + a
+                FOR p = a TO b
+                    dx = p - x: dy = j - y: dd = SQR(dx * dx + dy * dy)
+                    IF dd < r + .5 THEN phRoof(k) = _MAX(phRoof(k), _MIN(.8, r + .5 - dd))
+                    IF leafy AND dd < reach THEN phLeafFall(k) = _MAX(phLeafFall(k), _MIN(1, (reach - dd) * .8))
+                    k = k + 1
+                NEXT
+            NEXT
+        ELSE
+            area = phSorted(i).bx * phSorted(i).cy - phSorted(i).by * phSorted(i).cx
+            IF ABS(area) < .05 THEN _CONTINUE
+            u = _MIN(0, _MIN(phSorted(i).bx, phSorted(i).cx)): v = _MIN(0, _MIN(phSorted(i).by, phSorted(i).cy))
+            a = _MAX(0, INT(x + u)): c = _MAX(0, INT(y + v))
+            b = _MIN(PHL_C - 1, INT(x + _MAX(0, _MAX(phSorted(i).bx, phSorted(i).cx))) + 1): d = _MIN(PHL_C - 1, INT(y + _MAX(0, _MAX(phSorted(i).by, phSorted(i).cy))) + 1)
+            IF a > b OR c > d THEN _CONTINUE
+            z = z + _MIN(0, _MIN(phSorted(i).bz, phSorted(i).cz))
+            IF z < phLandH(_MIN(CLNG(y * 2), PHL_N - 1) * PHL_N + _MIN(CLNG(x * 2), PHL_N - 1)) + .7 THEN _CONTINUE
+            FOR j = c TO d
+                FOR k = a TO b
+                    dx = k - x: dy = j - y
+                    u = (dx * phSorted(i).cy - dy * phSorted(i).cx) / area: v = (dy * phSorted(i).bx - dx * phSorted(i).by) / area
+                    IF u > -.05 AND v > -.05 AND u + v < 1.05 THEN phRoof(j * PHL_C + k) = 1
+                NEXT
+            NEXT
+        END IF
+    NEXT
+    FOR i = 0 TO phLamps - 1
+        x = phLamp(i * 4) + PHL_C / 2: y = phLamp(i * 4 + 1) + PHL_C / 2: z = phLamp(i * 4 + 2)
+        bright = phLamp(i * 4 + 3) * SQR(phLampLight(i * 4) + phLampLight(i * 4 + 1) + phLampLight(i * 4 + 2))
+        reach = _CLAMP(bright * 4, 1, 9)
+        FOR j = _MAX(0, INT(y - reach)) TO _MIN(PHL_C - 1, INT(y + reach) + 1)
+            FOR k = _MAX(0, INT(x - reach)) TO _MIN(PHL_C - 1, INT(x + reach) + 1)
+                g = z - phLandH(j * 2 * PHL_N + k * 2)
+                dd = SQR((k - x) * (k - x) + (j - y) * (j - y) + g * g)
+                IF dd < reach THEN u = 1 - dd / reach: phFire(j * PHL_C + k) = phFire(j * PHL_C + k) + u * u
+            NEXT
+        NEXT
+    NEXT
+    $CHECKING:ON
+END SUB
+
+'Snow, wetness and leaves in some rows of the ground: the near grid's, then the far one's. Each cell has its own amount
+'and gets more or less of it.
+'
+'  Snow comes where it's cold enough, which is on the hills first. It lies on what faces up, deeper where the wind lets it
+'  down, and not under roofs. It melts from below as it gets warmer, sooner in the sun, in the rain, and around fires.
+'  Wetness comes with rain and melting snow, stays longest in hollows, and dries in the sun.
+'  Leaves fall below leafy trees in autumn, and are gone by the next summer.
+SUB phLandWeather (rows AS LONG, most AS SINGLE, precip AS SINGLE, sunX AS SINGLE, sunY AS SINGLE, sunZ AS SINGLE) STATIC
+    DIM AS LONG row, i, j, k, c, n, hop, far, e, wst, no, so, changed, firstRow, lastRow, total, cells
+    DIM AS SINGLE dt, h, gx, gy, up, dip, warm, cold, sun, snow, bare, wet, leaves, hold, melt, rain, fall, before, windX, windY, lee, falling, gone, m, rainGain, sunOn, sumSnow, sumWet, sumLeaves, biggest, across, t, u
+    $CHECKING:OFF
+    windX = SIN(_D2R(ph.windYaw)): windY = COS(_D2R(ph.windYaw))
+    land.warmth = phWarmth(ph.season)
+    t = ph.season - 4 * INT(ph.season / 4)
+    falling = phStep(1.6, 2.1, t) * (1 - phStep(2.8, 3.1, t)) / 12
+    gone = _MAX(phStep(3.3, 3.9, t), 1 - phStep(.6, 1.2, t)) / 30
+    sunOn = _CLAMP(sunZ * 8, 0, 1) * (1 - phStep(0, .5, ph.weather))
+    firstRow = -1
+    FOR total = 1 TO rows
+        row = phLandRow
+        dt = _MIN(phLandClock - phLandWhen(row), most): phLandWhen(row) = phLandClock
+        far = row >= PHL_C
+        IF far THEN
+            n = PHL_F: j = row - PHL_C: hop = 1: across = 2 * PHL_FARCELL: c = (PHL_FARCOVER + j * n) * 4: k = PHL_FAR + j * n
+        ELSE
+            n = PHL_C: j = row: hop = 2: across = 2: c = (PHL_COVER + j * n) * 4: k = j * 2 * PHL_N
+            IF firstRow < 0 THEN firstRow = j
+            lastRow = j
+        END IF
+        rainGain = 1 - EXP(-dt / 6)
+        no = 0: so = 0
+        IF j < n - 1 THEN no = hop * PHL_N: IF far THEN no = PHL_F
+        IF j > 0 THEN so = -hop * PHL_N: IF far THEN so = -PHL_F
+        biggest = 0
+        cells = row * PHL_C
+        FOR i = 0 TO n - 1
+            e = 0: IF i < n - 1 THEN e = hop
+            wst = 0: IF i > 0 THEN wst = -hop
+            h = phLandH(k)
+            IF phLandData(k * 4 + 1) > h THEN 'water
+                IF phLandData(c) <> 0 OR phLandData(c + 2) <> 0 THEN phLandData(c) = 0: phLandData(c + 1) = 0: phLandData(c + 2) = 0: phLandData(c + 3) = 0: biggest = 1
+            ELSE
+                gx = (phLandH(k + e) - phLandH(k + wst)) / across: gy = (phLandH(k + no) - phLandH(k + so)) / across
+                up = 1 / SQR(1 + gx * gx + gy * gy)
+                dip = (phLandH(k + e) + phLandH(k + wst) + phLandH(k + no) + phLandH(k + so)) * .25 - h
+                warm = land.warmth - land.colder * h
+                IF warm > -2 THEN warm = warm + (-2 - warm) * ph.snow
+                cold = (2.2 - warm) * .5: IF cold < 0 THEN cold = 0 ELSE IF cold > 1 THEN cold = 1
+                fall = precip * cold: rain = precip - fall
+                sun = 0: IF sunOn > 0 THEN sun = (sunZ - gx * sunX - gy * sunY) * up * sunOn: IF sun < 0 THEN sun = 0
+                snow = phLandData(c): before = snow
+                bare = phLandData(c + 1): wet = phLandData(c + 2): leaves = phLandData(c + 3)
+
+                IF i > 1 AND i < n - 2 AND j > 1 AND j < n - 2 THEN 'narrow banks keep some, so their edges aren't ragged
+                    gx = gx * .5 + (phLandH(k + e + e) - phLandH(k + wst + wst)) / across * .25
+                    gy = gy * .5 + (phLandH(k + no + no) - phLandH(k + so + so)) / across * .25
+                    up = 1 / SQR(1 + gx * gx + gy * gy)
+                END IF
+                hold = (up - .38) * 3.3333: IF hold < 0 THEN hold = 0 ELSE IF hold > 1 THEN hold = 1
+                hold = hold * hold * (3 - 2 * hold)
+                lee = -(gx * windX + gy * windY): IF lee > .6 THEN lee = .6 ELSE IF lee < -.6 THEN lee = -.6
+                hold = hold * (1 + .7 * lee + 2 * dip): IF hold < 0 THEN hold = 0 ELSE IF hold > 1.5 THEN hold = 1.5
+                m = fall * dt / ph.snowTime
+                melt = warm + 5 * sun: IF melt < 0 THEN melt = 0
+                melt = melt * .1 * dt / land.meltTime * (1 + rain)
+                bare = bare + m - melt: IF bare < 0 THEN bare = 0 ELSE IF bare > 1.2 THEN bare = 1.2
+                IF far = 0 THEN
+                    u = phRoof(cells + i)
+                    IF u > 0 THEN hold = hold * (1 - u * .9): m = m * (1 - u)
+                    u = phFire(cells + i)
+                    IF u > 0 THEN melt = melt + u * dt * .35
+                    IF falling > 0 THEN leaves = leaves + phLeafFall(cells + i) * falling * dt
+                END IF
+                leaves = leaves - gone * dt: IF leaves < 0 THEN leaves = 0 ELSE IF leaves > 1 THEN leaves = 1
+                IF snow > hold THEN
+                    snow = snow - (snow - hold) * _MIN(dt * .4, 1)
+                ELSE
+                    snow = snow + m * (1 + .7 * lee): IF snow > hold THEN snow = hold
+                END IF
+                snow = snow - melt: IF snow < 0 THEN snow = 0
+
+                u = rain: IF far = 0 THEN u = u * (1 - phRoof(cells + i))
+                IF before > .02 AND melt > 0 THEN u = _MAX(u, .75)
+                IF dip > 0 THEN u = u * (1 + _MIN(dip * 10, .8))
+                IF u > wet THEN wet = wet + (u - wet) * rainGain ELSE wet = wet - dt * (1 + 3 * sun) / land.dryTime: IF wet < u THEN wet = u
+
+                m = ABS(snow - before) + ABS(wet - phLandData(c + 2)) * .5 + ABS(leaves - phLandData(c + 3)) * .5 + ABS(bare - phLandData(c + 1))
+                IF m > biggest THEN biggest = m
+                phLandData(c) = snow: phLandData(c + 1) = bare: phLandData(c + 2) = wet: phLandData(c + 3) = leaves
+                IF far = 0 THEN sumSnow = sumSnow + snow: sumWet = sumWet + _MIN(wet, 1): sumLeaves = sumLeaves + leaves
+            END IF
+            c = c + 4: k = k + hop
+        NEXT
+        IF biggest > .0002 THEN
+            changed = -1
+            IF far THEN phLandMark PHL_FARCOVER + j * n, n ELSE phLandMark PHL_COVER + j * n, n
+        END IF
+        phLandRow = row + 1
+        IF phLandRow = PHL_C + PHL_F THEN
+            phLandRow = 0
+            land.snow = sumSnow / (PHL_C * PHL_C): land.wet = sumWet / (PHL_C * PHL_C): land.leaves = sumLeaves / (PHL_C * PHL_C)
+            sumSnow = 0: sumWet = 0: sumLeaves = 0
+            phLandMoving = changed: changed = 0
+        END IF
+        IF changed THEN phLandMoving = -1
+    NEXT
+    IF phLandMoving AND firstRow >= 0 AND rows < PHL_C THEN
+        i = _MAX(firstRow * 2 - 2, 0): j = _MIN(lastRow * 2 + 2, PHL_N - 1)
+        IF lastRow >= firstRow THEN phLandLift 0, i, PHL_N - 1, j: phLandMark i * PHL_N, (j - i + 1) * PHL_N
+    END IF
+    $CHECKING:ON
+END SUB
+
+'The water freezes from its shores, and then snow lies on it.
+SUB phLandFreeze (dt AS SINGLE, precip AS SINGLE)
+    DIM AS SINGLE warm, cold, change
+    warm = land.warmth: IF land.seaOn THEN warm = warm - land.colder * land.sea
+    IF warm > -2 THEN warm = warm + (-2 - warm) * ph.snow
+    change = -warm / 4 * dt / land.iceTime: IF ABS(warm) < .3 THEN change = 0
+    land.ice = _CLAMP(land.ice + change, 0, 1)
+    cold = _CLAMP((2.2 - warm) * .5, 0, 1)
+    phIceSnow = _CLAMP(phIceSnow + precip * cold * dt / ph.snowTime - _MAX(warm, 0) * .1 * dt / land.meltTime, 0, 1) * SGN(land.ice)
+    phLandRain = precip * (1 - cold)
+END SUB
+
+'One frame of it, a few rows at a time. phDraw calls it.
+SUB phLandStep (dt AS SINGLE, precip AS SINGLE, sunX AS SINGLE, sunY AS SINGLE, sunZ AS SINGLE)
+    DIM rows AS LONG
+    IF dt <= 0 OR phLandBusy THEN EXIT SUB
+    phLandClock = phLandClock + dt
+    rows = _CLAMP(INT(dt / .4 * (PHL_C + PHL_F)) + 1, 1, 40)
+    IF phLandMoving = 0 AND precip = 0 THEN rows = _MIN(rows, 6) 'nothing happens
+    phLandWeather rows, 3, precip, sunX, sunY, sunZ
+
+    phLandFreeze dt, precip
+    ph.snowLying = _MIN(land.snow, 1): ph.wetness = land.wet
+END SUB
+
+'Hands to the graphics card what has changed, and tells the tracer about it.
+SUB phLandGive (hardware AS LONG) STATIC
+    DIM AS _UNSIGNED LONG buf, tex
+    DIM AS LONG i, was
+    DIM sea AS SINGLE
+    DIM nothing AS _OFFSET
+    _glActiveTexture _GL_TEXTURE4
+    IF buf = 0 THEN
+        _glGenBuffers 1, _OFFSET(buf): _glGenTextures 1, _OFFSET(tex)
+        _glBindBuffer _GL_TEXTURE_BUFFER, buf
+        _glBufferData _GL_TEXTURE_BUFFER, PHL_ALL * 16, nothing, _GL_DYNAMIC_DRAW
+        _glBindTexture _GL_TEXTURE_BUFFER, tex
+        _glTexBuffer _GL_TEXTURE_BUFFER, _GL_RGBA32F, buf
+        was = 1
+    END IF
+    IF was <> hardware THEN was = hardware: phLandDirties = 1: phLandDirty(0, 0) = 0: phLandDirty(0, 1) = PHL_ALL
+    IF hardware = 0 THEN _glBindBuffer _GL_TEXTURE_BUFFER, buf
+    FOR i = 0 TO phLandDirties - 1
+        IF hardware THEN
+            phmLand _OFFSET(phLandData()), phLandDirty(i, 0), phLandDirty(i, 1), PHL_ALL
+        ELSE
+            _glBufferSubData _GL_TEXTURE_BUFFER, phLandDirty(i, 0) * 16, phLandDirty(i, 1) * 16, _OFFSET(phLandData(phLandDirty(i, 0) * 4))
+        END IF
+    NEXT
+    phLandDirties = 0
+    IF hardware = 0 THEN _glBindTexture _GL_TEXTURE_BUFFER, tex
+    sea = -1000: IF land.seaOn THEN sea = land.sea
+    ph4f "landShape", PHL_CELL, PHL_FARCELL, land.snowDeep * 1.5 * SGN(land.snow + phIceSnow), 1
+    ph4f "landLook", land.seed, land.height, sea, _CLAMP(.012 + ph.wind * .004, 0, .08)
+    ph4f "landIce", land.ice, phIceSnow, phLandRain, 0
+END SUB
+
+'$INCLUDE:'photon.bm'

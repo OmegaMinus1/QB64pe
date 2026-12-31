@@ -35,6 +35,7 @@ DECLARE LIBRARY "./metaltrace"
     FUNCTION phmShare& (BYVAL place AS LONG, BYVAL w AS LONG, BYVAL h AS LONG, BYVAL whole AS LONG)
     SUB phmScene (BYVAL things AS _OFFSET, BYVAL count AS LONG, BYVAL movers AS LONG, BYVAL which AS _OFFSET, BYVAL corners AS LONG, BYVAL influences AS LONG, BYVAL mats AS _OFFSET, BYVAL matCount AS LONG)
     SUB phmActor (BYVAL thing AS LONG, BYVAL things AS LONG, BYVAL corner AS LONG, BYVAL corners AS LONG, BYVAL cornersAt AS _OFFSET, BYVAL influence AS LONG, BYVAL influences AS LONG, BYVAL influencesAt AS _OFFSET, BYVAL bone AS LONG)
+    SUB phmLand (BYVAL numbers AS _OFFSET, BYVAL from AS LONG, BYVAL count AS LONG, BYVAL total AS LONG)
     SUB phmMove (BYVAL bones AS _OFFSET, BYVAL count AS LONG, BYVAL dual AS LONG, BYVAL passes AS LONG)
     SUB phmSet (n AS STRING, BYVAL x AS SINGLE, BYVAL y AS SINGLE, BYVAL z AS SINGLE, BYVAL w AS SINGLE)
     SUB phmSetMany (n AS STRING, BYVAL from AS _OFFSET, BYVAL count AS LONG)
@@ -57,7 +58,7 @@ TYPE phSettings
     fov AS SINGLE 'how much is seen from top to bottom
     hour AS SINGLE '0 to 24
     latitude AS SINGLE
-    season AS SINGLE '0 spring, 1 summer, 2 autumn, 3 winter, and anything between
+    season AS SINGLE '0 spring, 1 summer, 2 autumn, 3 winter, and anything between. 4 is spring again
     weather AS SINGLE '0 clear, 0.45 overcast, 1 rain or snow
     weatherTime AS SINGLE 'seconds the weather takes from clear to rain
     snow AS SINGLE '0 rain, 1 snow. In winter it always snows
@@ -111,6 +112,15 @@ TYPE phThingType 'a triangle or a ball
     nx1 AS SINGLE: ny1 AS SINGLE: nz1 AS SINGLE: pad1 AS SINGLE
     nx2 AS SINGLE: ny2 AS SINGLE: nz2 AS SINGLE: pad2 AS SINGLE
 END TYPE
+TYPE phKitType 'something which can be put into the scene many times: its part of phObThing, phObNode and phObLamp
+    firstThing AS LONG: things AS LONG: firstNode AS LONG: nodes AS LONG: firstLamp AS LONG: lamps AS LONG
+END TYPE
+TYPE phSpotType 'one of these times
+    object AS LONG: x AS SINGLE: y AS SINGLE: z AS SINGLE: turned AS SINGLE: size AS SINGLE
+END TYPE
+TYPE phLampType
+    x AS SINGLE: y AS SINGLE: z AS SINGLE: radius AS SINGLE: r AS SINGLE: g AS SINGLE: b AS SINGLE: pad AS SINGLE
+END TYPE
 TYPE phNodeType
     lx AS SINGLE: ly AS SINGLE: lz AS SINGLE: first AS SINGLE
     hx AS SINGLE: hy AS SINGLE: hz AS SINGLE: count AS SINGLE
@@ -123,6 +133,11 @@ TYPE phMaterialType
 END TYPE
 REDIM SHARED phActor(15) AS phActorType, phWhich(0) AS LONG, phRefit(0) AS LONG, phLevel(0) AS LONG
 REDIM SHARED phThing(255) AS phThingType, phSorted(0) AS phThingType, phNode(0) AS phNodeType
+REDIM SHARED phObThing(0) AS phThingType, phObNode(0) AS phNodeType, phObLamp(15) AS phLampType, phSpot(63) AS phSpotType
+DIM SHARED phKit(63) AS phKitType, phLoose(15) AS phLampType
+DIM SHARED AS LONG phObjects, phObThings, phObNodes, phObLamps, phCopies, phLooseLamps, phObFrom, phObFromLamp
+REDIM SHARED phLo(0, 2) AS SINGLE, phHi(0, 2) AS SINGLE, phMid(0, 2) AS SINGLE, phOrder(0) AS LONG, phMoves(0) AS LONG, phDeep(0) AS LONG 'for phSplit
+DIM SHARED phStack(191) AS LONG
 DIM SHARED phMat(255) AS phMaterialType, phLamp(63) AS SINGLE, phLampLight(63) AS SINGLE
 DIM SHARED AS LONG phActing 'how many characters the drawn scene has
 DIM SHARED AS LONG phActors, phCorners, phInfluences, phBones, phMovers, phLevels, phThings, phNodes, phMats, phLamps, phGroundMat, phUpload, phSceneSerial, phGrab, phGrabW, phGrabH
@@ -130,4 +145,4 @@ DIM SHARED AS SINGLE phLow, phHigh
 REDIM SHARED phGrabbed(0) AS _UNSIGNED LONG
 CONST PH_METAL = &HFFFFFFFF~& 'phProgram while Metal traces
 DIM SHARED AS _UNSIGNED LONG phProgram
-phGroundMat = -1
+phGroundMat = -1: phObFrom = -1

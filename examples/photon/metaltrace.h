@@ -57,7 +57,7 @@ struct Group { // things with a tree of their own
 };
 struct Actor { int thing, things, corner, corners, influence, bone; }; // where each of them starts, and how many it has
 
-inline id device, queue, pipeline, skinner, filler, table, thingsNow, thingsBefore, moved, corners, influences, movers, bones, running[3], mats, balls, firstOf, thingOf, over, overDesc, overScratch, timed, surfaceTex[11];
+inline id device, queue, pipeline, skinner, filler, table, thingsNow, thingsBefore, moved, corners, influences, movers, bones, running[3], mats, land, balls, firstOf, thingOf, over, overDesc, overScratch, timed, surfaceTex[11];
 inline int frame, thingCount, moverCount, textures, dual, passes;
 inline bool rebuild;
 inline std::vector<Thing> things;
@@ -66,7 +66,7 @@ inline std::vector<Actor> actors;
 inline std::vector<Group> groups;
 inline std::map<std::string, Uniform> uniforms;
 inline std::vector<F4> values;
-inline std::vector<std::string> textureNames;
+inline std::vector<std::string> textureNames, bufferNames;
 inline std::string error;
 inline double milliseconds;
 
@@ -104,6 +104,7 @@ inline float4 texelFetch(texture2d<float> t, int2 p, int lod) { return t.read(ui
 inline float4 texelFetch(device const float4 *b, int i) { return b[i]; }
 inline bool2 lessThan(float2 a, float2 b) { return a < b; }
 inline bool2 greaterThanEqual(float2 a, float2 b) { return a >= b; }
+inline float2 mix(float2 a, float2 b, bool2 c) { return select(a, b, c); }
 
 struct BoxHit { bool accept [[accept_intersection]]; float distance [[distance]]; };
 [[intersection(bounding_box, triangle_data, instancing)]]
@@ -296,6 +297,7 @@ inline std::string translate(const std::string &glsl) {
         body += line + "\n";
     }
     textures = (int)textureNames.size();
+    bufferNames = buffers;
     std::string made = args; // the constructor's arguments: the same without their places, named with a _
     made = std::regex_replace(made, std::regex("(\\w+) \\[\\[\\w+\\(\\d+\\)\\]\\]"), "$1_");
     const int n = (int)buffers.size() + 1;
@@ -568,6 +570,14 @@ inline void phmMove(uintptr_t bonesAt, int32_t count, int32_t dualQuat, int32_t 
     phm::dual = dualQuat, phm::passes = passes;
 }
 
+// A part of the ground's numbers, four together: from and count say which
+inline void phmLand(uintptr_t numbers, int32_t from, int32_t count, int32_t total) {
+    phm::Pool pool;
+    if (!phm::land)
+        phm::land = phm::buffer(nullptr, total * 16ul);
+    memcpy(phm::call<char *>(phm::land, "contents") + from * 16l, (const char *)numbers + from * 16l, count * 16ul);
+}
+
 inline void phmSet(const char *name, float x, float y, float z, float w) {
     const auto u = phm::uniforms.find(name);
     if (u == phm::uniforms.end() || !u->second.many)
@@ -615,18 +625,21 @@ inline int32_t phmTrace(int32_t now, int32_t w, int32_t h) {
     call<void>(e, "setComputePipelineState:", pipeline);
     call<void>(e, "setBytes:length:atIndex:", (const void *)values.data(), (unsigned long)values.size() * 16, 0ul);
     const auto give = [&](id b, unsigned long at) { call<void>(e, "setBuffer:offset:atIndex:", b, 0ul, at); };
-    // in the order trace.glsl has them: nodes (the hardware has its own), things, before, materials
-    give(mats, 1), give(thingsNow, 2), give(thingsBefore, 3), give(mats, 4);
+    for (size_t i = 0; i < bufferNames.size(); i++) { // the hardware has its own nodes
+        const std::string &name = bufferNames[i];
+        give(name == "thingTex" ? thingsNow : name == "beforeTex" ? thingsBefore : name == "landTex" && land ? land : mats, i + 1);
+    }
+    const unsigned long at = bufferNames.size() + 1;
     if (over) {
-        call<void>(e, "setAccelerationStructure:atBufferIndex:", over, 5ul);
+        call<void>(e, "setAccelerationStructure:atBufferIndex:", over, at);
         for (Group &g : groups)
             call<void>(e, "useResource:usage:", g.tree, 1ul);
         // Metal doesn't see by itself what ballHit reads
         call<void>(e, "useResource:usage:", balls, 1ul);
         call<void>(e, "useResource:usage:", firstOf, 1ul);
-        give(firstOf, 7), give(thingOf, 8);
+        give(firstOf, at + 2), give(thingOf, at + 3);
     }
-    call<void>(e, "setIntersectionFunctionTable:atBufferIndex:", table, 6ul);
+    call<void>(e, "setIntersectionFunctionTable:atBufferIndex:", table, at + 1);
     const int old = 5 + (1 - now) * 3;
     const std::map<std::string, int> places = {{"transmittanceTex", 0}, {"skyViewTex", 1},  {"probeTex", 2},      {"cloudShadowTex", 3},
                                                {"cloudSkyTex", 4},      {"oldAccumTex", old}, {"oldGuideTex", old + 1}, {"oldAlbedoTex", old + 2}};
@@ -655,6 +668,7 @@ inline int32_t phmShare(int32_t, int32_t, int32_t, int32_t) { return 0; }
 inline void phmScene(uintptr_t, int32_t, int32_t, uintptr_t, int32_t, int32_t, uintptr_t, int32_t) {}
 inline void phmActor(int32_t, int32_t, int32_t, int32_t, uintptr_t, int32_t, int32_t, uintptr_t, int32_t) {}
 inline void phmMove(uintptr_t, int32_t, int32_t, int32_t) {}
+inline void phmLand(uintptr_t, int32_t, int32_t, int32_t) {}
 inline void phmSet(const char *, float, float, float, float) {}
 inline void phmSetMany(const char *, uintptr_t, int32_t) {}
 inline int32_t phmTrace(int32_t, int32_t, int32_t) { return 0; }

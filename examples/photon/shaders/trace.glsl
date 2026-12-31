@@ -12,6 +12,12 @@ layout(location = 0) out vec4 outAccum;    // the average light, w its samples
 layout(location = 1) out vec4 outGuide;    // the first hit's normal, w its distance (-1 the sky)
 layout(location = 2) out vec4 outAlbedo;   // its colour
 
+#ifndef LAND                    // land.glsl has them already
+uniform vec2 passSize;
+uniform vec4 season;           // see weatherMaterial.glsl
+vec3 toLinear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
+vec3 toScreen(vec3 c) { return pow(max(c, 0.0), vec3(1.0 / 2.2)); }
+#endif
 uniform samplerBuffer nodeTex;    // 2 each: low corner, first child or thing; high corner, how many things (0: a branch)
 uniform samplerBuffer thingTex;   // 6 each: corner a, material; b - a, kind; c - a, smooth; the three normals, colour
                                   // kind: 1 a ball, 2 glass, 4 moves
@@ -20,7 +26,6 @@ uniform samplerBuffer matTex;     // 4 each: colour, roughness; glow, metal; sec
 uniform sampler2D oldAccumTex;
 uniform sampler2D oldGuideTex;
 uniform sampler2D oldAlbedoTex;
-uniform vec2 passSize;
 uniform int traceMode;
 uniform int nodeCount;
 uniform int groundMat;         // the endless ground's material, -1 for none
@@ -33,7 +38,6 @@ uniform int sceneMoves;        // something else than the camera does
 uniform int lampCount;
 uniform vec4 lamps[16];        // glowing balls: centre, radius
 uniform vec4 lampColors[16];
-uniform vec4 season;           // see weatherMaterial.glsl
 uniform vec4 snowCover;        // x how much, y the snow line, z how wet things are
 
 const float FAR = 1e9;
@@ -163,9 +167,28 @@ bool blocked(vec3 o, vec3 d, float dist)
 {
    vec2 uv;
    float t = dist;
+#ifdef LAND
+   if (landWalk(o, d, t) != 0)
+      return true;
+#endif
    if (groundMat >= 0 && d.z < 0.0 && o.z > 0.0 && -o.z / d.z < dist)
       return true;
    return walk(o, d, 0.0, t, uv, true) >= 0;
+}
+
+// Can rain and snow fall here? first: the camera sees it, at distance t
+bool underSky(vec3 P, bool first, float t)
+{
+   vec2 uv;
+   float up = FAR;
+#ifdef LAND
+   // over a whole landscape only what is close is worth another ray, and the ground is never above
+   if (landShape.w > 0.0 && (!first || t > 150.0))
+      return true;
+   if (landShape.w > 0.0)
+      up = 30.0;
+#endif
+   return walk(P, vec3(0.0, 0.0, 1.0), 0.0, up, uv, true) < 0;
 }
 
 //--- What is there -------------------------------------------------------------
@@ -184,9 +207,6 @@ vec3 unpackColor(float w)
    uint c = uint(max(w - 1.0, 0.0));
    return vec3(c & 255u, (c >> 8) & 255u, (c >> 16) & 255u) / 255.0;
 }
-vec3 toLinear(vec3 c) { return pow(max(c, 0.0), vec3(2.2)); }
-vec3 toScreen(vec3 c) { return pow(max(c, 0.0), vec3(1.0 / 2.2)); }
-
 // How far what the camera sees has moved since the last frame
 vec3 hasMoved;
 bool isMover;      // it's part of something which can
@@ -195,8 +215,12 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
 {
    vec2 uv;
    t = FAR;
+#ifdef LAND
+   int land = landWalk(o, d, t);
+#endif
    int i = walk(o, d, 0.0, t, uv, false);
    int m;
+   float hue = 0.0;          // a tree's own, 1 to 2
    vec3 painted = vec3(-1.0);
    s.lamp = -1;
    if (first)
@@ -204,6 +228,18 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
       hasMoved = vec3(0.0);
       isMover = false;
    }
+#ifdef LAND
+   if (i < 0 && land != 0)
+   {
+      vec3 look;
+      landSurface(o, d, t, land, first, s.P, s.N, s.Ng, look, s.rough);
+      s.color = toLinear(look);
+      s.glow = vec3(0.0);
+      s.metal = s.glass = 0.0;
+      s.inside = false;
+      return true;
+   }
+#endif
    if (groundMat >= 0 && d.z < 0.0 && o.z > 0.0 && -o.z / d.z < t)
    {
       t = -o.z / d.z;
@@ -225,6 +261,7 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
          s.Ng = s.N = normalize(s.P - a.xyz);
          s.P = a.xyz + s.N * b.x;
          s.lamp = int(b.y);
+         hue = texelFetch(thingTex, i * 6 + 2).x;
       }
       else
       {
@@ -266,21 +303,39 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
       float two = float((k.x + k.y + k.z) & 1);
       c = mix(c, m2.rgb, mix(two, 0.5, clamp(fine * 3.0 - 0.5, 0.0, 1.0)));
    }
+#ifdef LAND
+   vec4 cover = snowCover;
+   float open = 0.0;
+   if (landShape.w > 0.0)
+   {
+      vec4 lies = landCover(s.P.xy);
+      open = lies.y;
+      cover = vec4(open, 0.0, min(lies.z, 1.0) * (1.0 - smoothstep(0.0, 0.2, open)), 0.0);
+   }
+   if (m3.y > 0.5 && hue > 0.0)
+      c = landLeaves(c, season, hue - 1.0);
+   else
+#else
+   vec4 cover = snowCover;
+#endif
    if (m3.y > 0.0)
       c = seasonTint(c, season, s.P, m3.y);
 
    // Snow and wet, on what the sky can reach
-   if (s.glass <= 0.0 && s.lamp < 0 && (snowCover.x > 0.0 || snowCover.z > 0.0) && s.Ng.z > 0.2 &&
-       !blocked(s.P + s.Ng * 0.01, vec3(0.0, 0.0, 1.0), FAR))
+   if (s.glass <= 0.0 && s.lamp < 0 && (cover.x > 0.0 || cover.z > 0.0) && s.Ng.z > 0.2 && underSky(s.P + s.Ng * 0.01, first, t))
    {
-      float wet = snowCover.z * smoothstep(0.2, 0.9, s.Ng.z);
+      float wet = cover.z * smoothstep(0.2, 0.9, s.Ng.z);
       // puddles where the ground would dip
       float dip = sin(s.P.x * 0.9 + sin(s.P.y * 0.7) * 1.7) * sin(s.P.y * 1.1 - s.P.x * 0.4) + 0.4 * sin(s.P.x * 3.1 + s.P.y * 2.3);
       float puddle = wet * smoothstep(0.25, 0.6, dip - 1.0 + wet) * smoothstep(0.97, 0.995, s.Ng.z);
       c = mix(c, c * 0.72, wet * (1.0 - s.metal));
       s.rough = mix(mix(s.rough, min(s.rough, 0.35), wet * 0.8), 0.02, puddle);
       s.N = normalize(mix(s.N, s.Ng, puddle));
-      float snow = materialSnow(vec4(s.P, s.Ng.z), snowCover);
+#ifdef LAND
+      float snow = landShape.w > 0.0 ? landThingSnow(s.P, s.Ng.z, open) : materialSnow(vec4(s.P, s.Ng.z), cover);
+#else
+      float snow = materialSnow(vec4(s.P, s.Ng.z), cover);
+#endif
       vec4 white = vec4(0.86, 0.88, 0.92, 0.55);
       c = mix(c, white.rgb, snow);
       s.rough = mix(s.rough, white.a, snow);

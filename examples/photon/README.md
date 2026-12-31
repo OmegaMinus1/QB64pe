@@ -1,6 +1,6 @@
 # Photon: sky, weather, ray tracing and path tracing
 
-A library for `SUB _GL`. You describe a scene in BASIC with balls, boxes, triangles, lamps, 3D models and moving characters, and it draws it with a sky, clouds, weather, soft shadows, reflections and glass. It needs OpenGL 3.3, so it also runs on macOS. No special ray tracing hardware is needed, but on Macs with an M3 or later it is used.
+A library for `SUB _GL`. You describe a scene in BASIC with balls, boxes, triangles, lamps, 3D models, moving characters and a landscape, and it draws it with a sky, clouds, weather, soft shadows, reflections and glass. It needs OpenGL 3.3, so it also runs on macOS. No special ray tracing hardware is needed, but on Macs with an M3 or later it is used.
 
 The sky, the clouds, the weather and the way characters bend come from Matthew A Motsinger's TorquePhoton engine. [SOURCES.md](SOURCES.md) lists what came from where.
 
@@ -12,8 +12,9 @@ The sky, the clouds, the weather and the way characters bend come from Matthew A
 | [2_weather.bas](2_weather.bas) | A village in rain, snow and lightning | `1` to `4`: clear, overcast, rain, snow, `N`: season, `T`: an hour on, Space: ray or path tracing |
 | [3_rays.bas](3_rays.bas) | Glass, metal and lamps | Space: ray or path tracing, `T`: time, `F`: denoiser, `1` `2`: full or half size, `P`: save a picture |
 | [4_character.bas](4_character.bas) | Characters which walk, run, wave and dance, moved by compute shaders | `1` to `5`: clip, Space: stop, `M`: ray or path tracing, `C`: graphics card or processor, `B`: matrices or dual quaternions, `H`: ray tracing hardware, `F`: 60 or as many pictures as possible, `T`: time, `P`: save a picture |
+| [5_terrain.bas](5_terrain.bas) | An editor for landscapes, and the seasons going over them | The mouse, `G`: walk, Space: ray or path tracing, Ctrl+Z, Ctrl+Y: undo, redo, F1: hide the controls, F5, F9: save, open, `P`: save a picture |
 
-Start the last one with the name of a model to see that instead, for example `4_character soldier.glb`.
+Start `4_character` with the name of a model to see that instead, for example `4_character soldier.glb`, and `5_terrain` with the name of a saved world.
 
 In all of them, the arrow keys look around, `W` `A` `S` `D` move, `Q` and `E` go down and up, Shift is faster and ESC quits.
 
@@ -95,6 +96,59 @@ LOOP WHILE phRunning
 
 You can also use Assimp without Photon: write `$ASSIMP` into your program, and the C++ headers you use with `DECLARE LIBRARY` can include `<assimp/Importer.hpp>`. [models.h](models.h) shows how.
 
+## Many copies of a thing
+
+Make a tree once and put it into the scene a thousand times:
+
+| Command | What it does |
+|---|---|
+| `o = phObject&` | What you make from here on goes into an object, around 0, 0, 0 |
+| `phObjectEnd` | Until here |
+| `phPut o, x, y, z, turned, size` | Puts a copy into the scene, its 0, 0, 0 at this place |
+| `phPutNone` | Takes all copies away, but not the objects |
+
+They show with the next `phBuild`. Copies are quick to change: `phBuild` takes about 0.05 seconds for 700 copies with 35,000 triangles and balls.
+
+## Terrain
+
+Include `terrain.bi` in place of `photon.bi`, and `terrain.bm` in place of `photon.bm`. The ground is made of hills from noise, with shapes laid over them. It has a point every half metre in a square of 512 x 512 metres around 0, 0, which you can change. Around it are coarse hills to the horizon.
+
+```vb
+hill = phAddShape&(PH_HILL, 60, 90, 70, 22)
+road = phAddShape&(PH_ROAD, 0, 0, 2.5, 0)
+phAddPoint road, 0, -60: phAddPoint road, 10, -10: phAddPoint road, 90, 60
+phTerrain
+phPut tree, 5, 8, phHeight(5, 8), 0, 1
+phBuild
+```
+
+| Command | What it does |
+|---|---|
+| `phTerrain` | Makes the whole ground, about 0.2 seconds, or 0.6 with new noise |
+| `s = phAddShape&(kind, x, y, r, h)` | Adds a shape: `PH_HILL` (a hollow with `h` below 0), `PH_PLATEAU`, `PH_LAKE`, `PH_ROAD`, `PH_RIVER` or `PH_PAINT`. `r` is its radius or half its width, `h` its height or depth. For paint, `h` is `PH_GRASS`, `PH_DIRT`, `PH_ROCK`, `PH_GRAVEL`, `PH_SAND`, `PH_WHITE`, or 0 to take paint away |
+| `phAddPoint s, x, y`, `phDropPoint s` | Roads, rivers and paint go along points |
+| `phShapeChanged s` | Call it after you add a shape or change `phShape(s).x`, `.y`, `.r`, `.h` or a point. Only what it touches is made again, so it can follow the mouse |
+| `phPaintGrown s` | Quicker, for paint which got one more point |
+| `phRemoveShape s` | Takes it away. The ones after it move down by one |
+| `phHeight(x, y)`, `phWaterAt(x, y)`, `phSnowAt(x, y)` | The ground's height without snow, the water's (-1000: none), and how much snow lies there, 0 to 1 and a little more in drifts |
+| `phSteep(x, y)`, `phBareAt(x, y)` | How steep it is in degrees, and how much of it is a road or paint on which nothing grows |
+| `phPick&(x, y, z, dx, dy, dz, before)` | Where a ray from x, y, z meets the ground, which goes into x, y, z. With `before` it's the ground without that shape and later ones, for dragging; -1 for all |
+| `phLandWait seconds` | Lets the weather go on for that long at once |
+
+After changing `land.height`, `land.size` (metres from hill to hill), `land.seed`, `land.seaOn` or `land.sea` (its level) call `phTerrain`.
+
+### What the weather leaves behind
+
+Each square metre has its own snow, wetness and leaves, and they come and go with `ph.weather` and `ph.season`:
+
+- **Snow** falls where it's cold enough, so hills get it first (`land.colder` degrees for each metre up). It gathers on what faces up, more behind the wind and in hollows, and not on cliffs or below roofs. Trees, roofs and rocks get it on top. It lifts the ground by up to `land.snowDeep` metres.
+- **It melts** with the warmth, sooner in the sun and in the rain, and around lamps and fires.
+- **Rain and melting snow** make the ground dark and wet, with puddles in the hollows. The sun dries it.
+- **Leaves** fall below leafy trees in autumn and are gone by the next summer. Each tree has its own color in autumn.
+- **Water** freezes from its shores, and then snow lies on the ice.
+
+`ph.snowTime`, `land.meltTime`, `land.dryTime` and `land.iceTime` are how many seconds these take. `land.warmth`, `land.snow`, `land.wet`, `land.leaves` and `land.ice` tell how things are. The trees of [5_terrain.bas](5_terrain.bas) lose their leaves by being put again as an object with fewer.
+
 ## Settings
 
 Change these at any time. [photon.bi](photon.bi) has all of them, with what they start with.
@@ -103,7 +157,7 @@ Change these at any time. [photon.bi](photon.bi) has all of them, with what they
 |---|---|
 | `ph.mode` | `PH_SKY` only the sky, `PH_RT` ray tracing, `PH_PT` path tracing |
 | `ph.x`, `ph.y`, `ph.z`, `ph.yaw`, `ph.pitch`, `ph.fov` | The camera |
-| `ph.hour`, `ph.season`, `ph.latitude` | Where the sun is. Seasons go from 0 (spring) to 3 (winter) |
+| `ph.hour`, `ph.season`, `ph.latitude` | Where the sun is. Seasons go from 0 (spring) to 3 (winter), and on to 4, which is spring again |
 | `ph.weather` | 0 clear, 0.45 overcast, 1 rain or snow. Changes over `ph.weatherTime` seconds |
 | `ph.snow` | 0 rain, 1 snow |
 | `ph.wetness`, `ph.snowLying` | How wet and how white things are. They change with the weather, but you can set them |
@@ -136,12 +190,23 @@ Pictures a second on an M5 MacBook with `4_character.bas`, 48,279 triangles and 
 
 Of each full size picture, tracing takes 6 ms with ray tracing and 12 ms with path tracing. The sky, the clouds, the denoiser and the last pass take the rest, whatever the mode.
 
+`5_terrain.bas` as it starts, about 35,000 triangles and balls, `ph.fps` at 200. The PC traces 960x540, the MacBook 1280x720:
+
+| | Summer | Deep snow | Snow, path tracing |
+|---|---|---|---|
+| PC, a shader | 110 | 69 | 58 |
+| M5 MacBook, ray tracing hardware | 45 | 38 | 36 |
+
+The ground is not in the hardware's tree: rays go over it in the shader, which takes most of the time on Macs.
+
 ## Limits
 
 - The sun shines straight through glass, without its color or bright spots. The light of lamps is bent by glass, but only with path tracing.
 - Things which glow through `phGlow` light others only with bounces, which is noisy when they are small. Use `phLampBall` for lamps.
-- Only characters move. Moving anything else means `phClear` and a new scene. `phBuild` takes about 0.02 seconds for 1,000 things and 2 seconds for 100,000.
+- Only characters move by themselves. Copies can be put again, and moving anything else means `phClear` and a new scene. `phBuild` takes about 0.02 seconds for 1,000 things and 2 seconds for 100,000.
 - Rain and snow are drawn in front of the scene, so mirrors don't show them, and they also fall below roofs.
 - There are no textures on materials, only the checkerboard. A model takes its colors from its picture at each corner, so fine patterns get lost.
+- There is one landscape, without caves or overhangs. Only its middle, 512 x 512 metres, can be changed, and the snow outside of it is coarse.
+- Rain which runs off the hills doesn't fill rivers or lakes.
 - Faces which change shape (morph targets) are not read, and a model's see-through parts are solid.
 - While characters move, path tracing can't gather light for long, so it's rougher than for a still scene.

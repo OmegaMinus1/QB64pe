@@ -41,7 +41,8 @@ END SUB
 
 SUB phClear
     DO WHILE phUpload: _DELAY .001: LOOP 'the graphics card still reads the last one
-    phThings = 0: phMats = 0: phLamps = 0: phGroundMat = -1
+    phThings = 0: phMats = 0: phLamps = 0: phLooseLamps = 0: phGroundMat = -1
+    phObjects = 0: phObThings = 0: phObNodes = 0: phObLamps = 0: phCopies = 0: phObFrom = -1
     phActing = 0: phActors = 0: phCorners = 0: phInfluences = 0: phBones = 0
 END SUB
 
@@ -79,12 +80,12 @@ END SUB
 
 'A glowing ball which lights the scene, up to 16.
 SUB phLampBall (x AS SINGLE, y AS SINGLE, z AS SINGLE, radius AS SINGLE, r AS SINGLE, g AS SINGLE, b AS SINGLE)
-    IF phLamps > 15 THEN phError$ = "Too many lamps": EXIT SUB
+    IF phLooseLamps > 15 THEN phError$ = "Too many lamps": EXIT SUB
     phBall x, y, z, radius, phMaterial&(0, 0, 0, 1, 0)
-    phThing(phThings - 1).by = phLamps
-    phLamp(phLamps * 4) = x: phLamp(phLamps * 4 + 1) = y: phLamp(phLamps * 4 + 2) = z: phLamp(phLamps * 4 + 3) = radius
-    phLampLight(phLamps * 4) = r: phLampLight(phLamps * 4 + 1) = g: phLampLight(phLamps * 4 + 2) = b
-    phLamps = phLamps + 1
+    phThing(phThings - 1).by = phLooseLamps
+    phLoose(phLooseLamps).x = x: phLoose(phLooseLamps).y = y: phLoose(phLooseLamps).z = z: phLoose(phLooseLamps).radius = radius
+    phLoose(phLooseLamps).r = r: phLoose(phLooseLamps).g = g: phLoose(phLooseLamps).b = b
+    phLooseLamps = phLooseLamps + 1
 END SUB
 
 'A box by its middle and size, turned around the up axis.
@@ -115,102 +116,337 @@ SUB phRoom
     phThing(phThings) = none
 END SUB
 
+'Starts an object: what is made from here to phObjectEnd belongs to it, around 0, 0, 0, and only shows where phPut puts it.
+FUNCTION phObject&
+    IF phObFrom >= 0 THEN phError$ = "phObject& in an object": EXIT FUNCTION
+    IF phObjects > UBOUND(phKit) THEN phError$ = "Too many objects": EXIT FUNCTION
+    phObFrom = phThings: phObFromLamp = phLooseLamps
+    phObject& = phObjects
+END FUNCTION
+
+SUB phObjectEnd
+    DIM AS LONG i, n, k
+    n = phThings - phObFrom
+    IF phObFrom < 0 OR n = 0 THEN phError$ = "phObjectEnd without an object": EXIT SUB
+    DO WHILE phUpload: _DELAY .001: LOOP 'phSplit makes its tree in phNode
+    k = phLooseLamps - phObFromLamp
+    phKit(phObjects).firstThing = phObThings: phKit(phObjects).things = n
+    phKit(phObjects).firstLamp = phObLamps: phKit(phObjects).lamps = k
+    IF phObLamps + k > UBOUND(phObLamp) THEN REDIM _PRESERVE phObLamp((phObLamps + k) * 2) AS phLampType
+    FOR i = 0 TO k - 1: phObLamp(phObLamps + i) = phLoose(phObFromLamp + i): NEXT
+    phObLamps = phObLamps + k: phLooseLamps = phObFromLamp
+
+    REDIM AS SINGLE phLo(n, 2), phHi(n, 2), phMid(n, 2)
+    REDIM AS LONG phOrder(n), phMoves(n * 2 + 3), phDeep(n * 2 + 3)
+    REDIM keep(phNodes) AS phNodeType
+    k = phNodes
+    FOR i = 0 TO k - 1: keep(i) = phNode(i): NEXT
+    REDIM phNode(n * 2 + 3) AS phNodeType
+    FOR i = 0 TO n - 1
+        phOrder(i) = i
+        phBounds i, phObFrom + i
+    NEXT
+    phNodes = 1: phNode(0).first = 0: phNode(0).count = n: phStack(0) = 0
+    phSplit 1, n
+    IF phObThings + n > UBOUND(phObThing) THEN REDIM _PRESERVE phObThing((phObThings + n) * 2) AS phThingType
+    IF phObNodes + phNodes > UBOUND(phObNode) THEN REDIM _PRESERVE phObNode((phObNodes + phNodes) * 2) AS phNodeType
+    FOR i = 0 TO n - 1
+        phObThing(phObThings + i) = phThing(phObFrom + phOrder(i))
+        IF phObThing(phObThings + i).by <> -1 AND phObThing(phObThings + i).kind = 1 THEN phObThing(phObThings + i).by = phObThing(phObThings + i).by - phObFromLamp
+    NEXT
+    FOR i = 0 TO phNodes - 1: phObNode(phObNodes + i) = phNode(i): NEXT
+    phKit(phObjects).firstNode = phObNodes: phKit(phObjects).nodes = phNodes
+    phObThings = phObThings + n: phObNodes = phObNodes + phNodes
+    REDIM phNode(k) AS phNodeType
+    FOR i = 0 TO k - 1: phNode(i) = keep(i): NEXT
+    phNodes = k
+    phThings = phObFrom: phObFrom = -1
+    phObjects = phObjects + 1
+END SUB
+
+'Puts an object into the scene, once more each time. phBuild shows it.
+SUB phPut (object AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, size AS SINGLE)
+    IF phCopies > UBOUND(phSpot) THEN REDIM _PRESERVE phSpot(phCopies * 2) AS phSpotType
+    phSpot(phCopies).object = object: phSpot(phCopies).turned = turned: phSpot(phCopies).size = size
+    phSpot(phCopies).x = x: phSpot(phCopies).y = y: phSpot(phCopies).z = z
+    phCopies = phCopies + 1
+END SUB
+
+'Takes all of them away again, but keeps the objects, to put them elsewhere. This is much faster than phClear.
+SUB phPutNone
+    phCopies = 0
+END SUB
+
+'The box around thing t of phThing, as number i for phSplit.
+SUB phBounds (i AS LONG, t AS LONG)
+    DIM k AS LONG
+    $CHECKING:OFF
+    phThing(t).kind = CLNG(phThing(t).kind) AND 5 'without glass, which is added again below
+    IF (CLNG(phThing(t).kind) AND 1) = 0 THEN
+        phLo(i, 0) = phThing(t).ax + _MIN(0, _MIN(phThing(t).bx, phThing(t).cx)): phHi(i, 0) = phThing(t).ax + _MAX(0, _MAX(phThing(t).bx, phThing(t).cx))
+        phLo(i, 1) = phThing(t).ay + _MIN(0, _MIN(phThing(t).by, phThing(t).cy)): phHi(i, 1) = phThing(t).ay + _MAX(0, _MAX(phThing(t).by, phThing(t).cy))
+        phLo(i, 2) = phThing(t).az + _MIN(0, _MIN(phThing(t).bz, phThing(t).cz)): phHi(i, 2) = phThing(t).az + _MAX(0, _MAX(phThing(t).bz, phThing(t).cz))
+    ELSE
+        phLo(i, 0) = phThing(t).ax - phThing(t).bx: phHi(i, 0) = phThing(t).ax + phThing(t).bx
+        phLo(i, 1) = phThing(t).ay - phThing(t).bx: phHi(i, 1) = phThing(t).ay + phThing(t).bx
+        phLo(i, 2) = phThing(t).az - phThing(t).bx: phHi(i, 2) = phThing(t).az + phThing(t).bx
+    END IF
+    IF phMat(phThing(t).mat).glass > 0 THEN phThing(t).kind = phThing(t).kind + 2
+    FOR k = 0 TO 2: phMid(i, k) = (phLo(i, k) + phHi(i, k)) / 2: NEXT
+    $CHECKING:ON
+END SUB
+
 'Sorts the scene into a tree of boxes, so a ray only has to look at a few things, and hands it to the graphics card.
 SUB phBuild
-    DIM AS LONG i, n, sp, first, count, axis, bin, best, bestAxis, l, r, k, side
-    DIM AS SINGLE cost, bestCost, wide, f
-    DIM AS SINGLE cLow(2), cHigh(2)
-    CONST BINS = 12
-    DIM AS SINGLE bl(BINS, 2), bh(BINS, 2), sl(2), sh(2), rightArea(BINS)
-    DIM AS LONG bc(BINS), rightCount(BINS)
-    DIM stack(191) AS LONG, group AS LONG, groups AS LONG
+    DIM AS LONG i, n, sp, first, count, best, l, k, group, groups, total, still, j, o, lamps, own, at
+    DIM AS SINGLE size, r
     DO WHILE phUpload: _DELAY .001: LOOP
     'this runs to its end without stopping for SUB _GL, which is many times faster
     $CHECKING:OFF
 
-    ph.things = phThings
-    REDIM AS SINGLE low(phThings, 2), high(phThings, 2), mid(phThings, 2)
-    REDIM order(phThings) AS LONG
+    n = phThings + phCopies
+    REDIM AS SINGLE phLo(n, 2), phHi(n, 2), phMid(n, 2)
+    REDIM phOrder(n) AS LONG
     phLow = 0: phHigh = 4
     FOR i = 0 TO phThings - 1
-        order(i) = i
-        phThing(i).kind = CLNG(phThing(i).kind) AND 5 'without glass, which is added again below
-        IF (CLNG(phThing(i).kind) AND 1) = 0 THEN
-            low(i, 0) = phThing(i).ax + _MIN(0, _MIN(phThing(i).bx, phThing(i).cx)): high(i, 0) = phThing(i).ax + _MAX(0, _MAX(phThing(i).bx, phThing(i).cx))
-            low(i, 1) = phThing(i).ay + _MIN(0, _MIN(phThing(i).by, phThing(i).cy)): high(i, 1) = phThing(i).ay + _MAX(0, _MAX(phThing(i).by, phThing(i).cy))
-            low(i, 2) = phThing(i).az + _MIN(0, _MIN(phThing(i).bz, phThing(i).cz)): high(i, 2) = phThing(i).az + _MAX(0, _MAX(phThing(i).bz, phThing(i).cz))
-        ELSE
-            low(i, 0) = phThing(i).ax - phThing(i).bx: high(i, 0) = phThing(i).ax + phThing(i).bx
-            low(i, 1) = phThing(i).ay - phThing(i).bx: high(i, 1) = phThing(i).ay + phThing(i).bx
-            low(i, 2) = phThing(i).az - phThing(i).bx: high(i, 2) = phThing(i).az + phThing(i).bx
-        END IF
-        IF phMat(phThing(i).mat).glass > 0 THEN phThing(i).kind = phThing(i).kind + 2
-        FOR k = 0 TO 2: mid(i, k) = (low(i, k) + high(i, k)) / 2: NEXT
-        phLow = _MIN(phLow, low(i, 2)): phHigh = _MAX(phHigh, high(i, 2))
+        phOrder(i) = i
+        phBounds i, i
     NEXT
+    total = phThings
+    FOR i = 0 TO phCopies - 1 'a copy counts as one thing, in the box around it however it's turned
+        k = phThings + i: o = phSpot(i).object: size = phSpot(i).size
+        at = phKit(o).firstNode
+        r = size * SQR(_MAX(phObNode(at).lx ^ 2, phObNode(at).hx ^ 2) + _MAX(phObNode(at).ly ^ 2, phObNode(at).hy ^ 2))
+        phLo(k, 0) = phSpot(i).x - r: phHi(k, 0) = phSpot(i).x + r
+        phLo(k, 1) = phSpot(i).y - r: phHi(k, 1) = phSpot(i).y + r
+        phLo(k, 2) = phSpot(i).z + phObNode(at).lz * size: phHi(k, 2) = phSpot(i).z + phObNode(at).hz * size
+        FOR l = 0 TO 2: phMid(k, l) = (phLo(k, l) + phHi(k, l)) / 2: NEXT
+        total = total + phKit(o).things
+    NEXT
+    FOR i = 0 TO n - 1
+        phLow = _MIN(phLow, phLo(i, 2)): phHigh = _MAX(phHigh, phHi(i, 2))
+    NEXT
+    ph.things = total
 
     'Characters have branches of their own, as their boxes change in each frame. First comes what stands still.
     l = 0
     FOR i = 0 TO phThings - 1
-        IF phThing(i).kind < 4 THEN order(l) = i: l = l + 1
+        IF phThing(i).kind < 4 THEN phOrder(l) = i: l = l + 1
     NEXT
-    first = l
+    FOR i = 0 TO phCopies - 1: phOrder(l) = phThings + i: l = l + 1: NEXT
+    still = l
     FOR k = 0 TO phActors - 1
         phActor(k).firstThing = l
         FOR i = 0 TO phThings - 1
-            IF phThing(i).kind >= 4 AND phThing(i).ny0 = k THEN order(l) = i: l = l + 1
+            IF phThing(i).kind >= 4 AND phThing(i).ny0 = k THEN phOrder(l) = i: l = l + 1
         NEXT
         phActor(k).things = l - phActor(k).firstThing
     NEXT
-    REDIM phNode(phThings * 2 + phActors * 2 + 3) AS phNodeType
-    REDIM moves(phThings * 2 + phActors * 2 + 3) AS LONG, deep(phThings * 2 + phActors * 2 + 3) AS LONG
+    REDIM phNode(n * 2 + phActors * 2 + 3) AS phNodeType
+    REDIM AS LONG phMoves(n * 2 + phActors * 2 + 3), phDeep(n * 2 + phActors * 2 + 3)
     phNodes = 0: groups = phActors
-    IF phThings THEN phNodes = 1
-    n = 0: group = 0: IF first = 0 THEN group = 1
-    DO WHILE phThings > 0 AND group <= groups
-        IF group THEN l = phActor(group - 1).firstThing: count = phActor(group - 1).things ELSE l = 0: count = first
+    IF n THEN phNodes = 1
+    j = n: n = 0: group = 0: IF still = 0 THEN group = 1
+    DO WHILE j > 0 AND group <= groups
+        IF group THEN l = phActor(group - 1).firstThing: count = phActor(group - 1).things ELSE l = 0: count = still
         k = n
         IF group < groups THEN 'a branch: this one, and all others
-            moves(n) = -1: phNode(n).first = phNodes: phNode(n).count = 0
+            phMoves(n) = -1: phNode(n).first = phNodes: phNode(n).count = 0
             k = phNodes: n = k + 1: phNodes = phNodes + 2
-            deep(k) = group + 1: deep(n) = group + 1
+            phDeep(k) = group + 1: phDeep(n) = group + 1
         END IF
-        phNode(k).first = l: phNode(k).count = count: moves(k) = (group > 0)
-        stack(sp) = k: sp = sp + 1
+        phNode(k).first = l: phNode(k).count = count: phMoves(k) = (group > 0)
+        phStack(sp) = k: sp = sp + 1
         group = group + 1
     LOOP
+    phSplit sp, phThings
+
+    'the lamps: those which stand alone, and those of copies as long as there is room
+    lamps = phLooseLamps
+    FOR i = 0 TO lamps - 1: phLampAt i, phLoose(i): NEXT
+    REDIM phSorted(total) AS phThingType
+    n = phNodes: own = 0
+    IF phCopies THEN 'each copy brings its object's own tree
+        k = n
+        FOR i = 0 TO phCopies - 1: k = k + phKit(phSpot(i).object).nodes - 1: NEXT
+        REDIM _PRESERVE phNode(k + 3) AS phNodeType
+    END IF
+    FOR i = 0 TO n - 1
+        count = phNode(i).count
+        IF count > 0 AND phMoves(i) = 0 THEN
+            first = phNode(i).first: phNode(i).first = own
+            IF phOrder(first) < phThings THEN
+                FOR k = first TO first + count - 1: phSorted(own) = phThing(phOrder(k)): own = own + 1: NEXT
+            ELSE
+                phPlaceCopy phOrder(first) - phThings, i, own, lamps
+            END IF
+        END IF
+    NEXT
+    phLamps = lamps
+    l = own - still 'so far things have moved up
+    FOR i = 0 TO n - 1
+        IF phNode(i).count > 0 AND phMoves(i) <> 0 THEN phNode(i).first = phNode(i).first + l
+    NEXT
+    FOR k = 0 TO phActors - 1: phActor(k).firstThing = phActor(k).firstThing + l: NEXT
+    phMovers = 0
+    FOR i = 0 TO phActors - 1: phMovers = phMovers + phActor(i).things: NEXT
+    REDIM phWhich(phMovers * 4) AS LONG
+    k = 0
+    FOR i = own TO total - 1 'which corners they have, for fill.glsl
+        phSorted(i) = phThing(phOrder(i - l))
+        phWhich(k) = phSorted(i).nx0: phWhich(k + 1) = phSorted(i).nx1: phWhich(k + 2) = phSorted(i).nx2: phWhich(k + 3) = i
+        k = k + 4
+    NEXT
+    'the boxes to fit again in each frame, the innermost first
+    best = 0
+    FOR i = 0 TO n - 1
+        IF phMoves(i) AND phDeep(i) > best THEN best = phDeep(i)
+    NEXT
+    REDIM phRefit(n) AS LONG, phLevel(best + 1) AS LONG
+    phLevels = 0: l = 0
+    IF phActors THEN
+        REDIM each(best + 1) AS LONG
+        FOR i = 0 TO n - 1
+            IF phMoves(i) THEN each(best - phDeep(i)) = each(best - phDeep(i)) + 1
+        NEXT
+        FOR i = 0 TO best: phLevel(i) = l: l = l + each(i): each(i) = phLevel(i): NEXT
+        phLevel(best + 1) = l: phLevels = best + 1
+        FOR i = 0 TO n - 1
+            IF phMoves(i) THEN phRefit(each(best - phDeep(i))) = i: each(best - phDeep(i)) = each(best - phDeep(i)) + 1
+        NEXT
+    END IF
+    $IF PH_LAND = DEFINED THEN
+        phLandShelter
+    $END IF
+    phActing = phActors
+    phSceneSerial = phSceneSerial + 1
+    phUpload = -1
+    $CHECKING:ON
+END SUB
+
+SUB phLampAt (i AS LONG, l AS phLampType)
+    phLamp(i * 4) = l.x: phLamp(i * 4 + 1) = l.y: phLamp(i * 4 + 2) = l.z: phLamp(i * 4 + 3) = l.radius
+    phLampLight(i * 4) = l.r: phLampLight(i * 4 + 1) = l.g: phLampLight(i * 4 + 2) = l.b
+END SUB
+
+'Turns and moves the things of a copy into phSorted from own on, and its tree into phNode, where node is its root.
+SUB phPlaceCopy (copy AS LONG, node AS LONG, own AS LONG, lamps AS LONG)
+    DIM AS LONG o, i, k, q, from, at, above, first, count, lamp
+    DIM AS SINGLE s, c, size, x, y, z, lx, ly, lz, hx, hy, hz, hue
+    DIM t AS phThingType, l AS phLampType
+    $CHECKING:OFF
+    o = phSpot(copy).object: size = phSpot(copy).size
+    x = phSpot(copy).x: y = phSpot(copy).y: z = phSpot(copy).z
+    s = SIN(_D2R(phSpot(copy).turned)) * size: c = COS(_D2R(phSpot(copy).turned)) * size
+    hue = x * 3.71 + y * 5.83 + 2.3 * SIN(x * .9 - y * .4): hue = 1 + hue - INT(hue) 'a number of its own, for autumn's colors
+    lamp = lamps
+    FOR i = phKit(o).firstLamp TO phKit(o).firstLamp + phKit(o).lamps - 1
+        IF lamps < 16 THEN
+            l = phObLamp(i)
+            lx = l.x: ly = l.y
+            l.x = x + lx * c + ly * s: l.y = y - lx * s + ly * c: l.z = z + l.z * size: l.radius = l.radius * size
+            phLampAt lamps, l
+            lamps = lamps + 1
+        END IF
+    NEXT
+    from = phKit(o).firstThing
+    FOR i = 0 TO phKit(o).things - 1
+        t = phObThing(from + i)
+        lx = t.ax: t.ax = x + lx * c + t.ay * s: t.ay = y - lx * s + t.ay * c: t.az = z + t.az * size
+        IF (CLNG(t.kind) AND 1) = 0 THEN
+            lx = t.bx: t.bx = lx * c + t.by * s: t.by = t.by * c - lx * s: t.bz = t.bz * size
+            lx = t.cx: t.cx = lx * c + t.cy * s: t.cy = t.cy * c - lx * s: t.cz = t.cz * size
+            IF t.smooth > 0 THEN 'the shader makes them as long as they must be
+                lx = t.nx0: t.nx0 = lx * c + t.ny0 * s: t.ny0 = t.ny0 * c - lx * s: t.nz0 = t.nz0 * size
+                lx = t.nx1: t.nx1 = lx * c + t.ny1 * s: t.ny1 = t.ny1 * c - lx * s: t.nz1 = t.nz1 * size
+                lx = t.nx2: t.nx2 = lx * c + t.ny2 * s: t.ny2 = t.ny2 * c - lx * s: t.nz2 = t.nz2 * size
+            END IF
+        ELSE
+            t.bx = t.bx * size: t.cx = hue
+            IF t.by >= 0 THEN
+                IF lamp + t.by < lamps THEN t.by = lamp + t.by ELSE t.by = -1 'no room for its light
+            END IF
+        END IF
+        phSorted(own + i) = t
+    NEXT
+    at = phKit(o).firstNode: above = phNodes - 1
+    FOR i = phKit(o).nodes - 1 TO 0 STEP -1 'a branch's two come after it
+        k = above + i: IF i = 0 THEN k = node
+        first = phObNode(at + i).first: count = phObNode(at + i).count
+        lx = 1E30: ly = 1E30: lz = 1E30: hx = -1E30: hy = -1E30: hz = -1E30
+        IF count THEN
+            first = first + own
+            FOR q = first TO first + count - 1
+                t = phSorted(q)
+                IF CLNG(t.kind) AND 1 THEN
+                    lx = _MIN(lx, t.ax - t.bx): ly = _MIN(ly, t.ay - t.bx): lz = _MIN(lz, t.az - t.bx)
+                    hx = _MAX(hx, t.ax + t.bx): hy = _MAX(hy, t.ay + t.bx): hz = _MAX(hz, t.az + t.bx)
+                ELSE
+                    lx = _MIN(lx, t.ax + _MIN(0, _MIN(t.bx, t.cx))): ly = _MIN(ly, t.ay + _MIN(0, _MIN(t.by, t.cy))): lz = _MIN(lz, t.az + _MIN(0, _MIN(t.bz, t.cz)))
+                    hx = _MAX(hx, t.ax + _MAX(0, _MAX(t.bx, t.cx))): hy = _MAX(hy, t.ay + _MAX(0, _MAX(t.by, t.cy))): hz = _MAX(hz, t.az + _MAX(0, _MAX(t.bz, t.cz)))
+                END IF
+            NEXT
+        ELSE
+            first = first + above
+            FOR q = first TO first + 1
+                lx = _MIN(lx, phNode(q).lx): ly = _MIN(ly, phNode(q).ly): lz = _MIN(lz, phNode(q).lz)
+                hx = _MAX(hx, phNode(q).hx): hy = _MAX(hy, phNode(q).hy): hz = _MAX(hz, phNode(q).hz)
+            NEXT
+        END IF
+        phNode(k).first = first: phNode(k).count = count
+        phNode(k).lx = lx: phNode(k).ly = ly: phNode(k).lz = lz: phNode(k).hx = hx: phNode(k).hy = hy: phNode(k).hz = hz
+    NEXT
+    phNodes = phNodes + phKit(o).nodes - 1
+    own = own + phKit(o).things
+    $CHECKING:ON
+END SUB
+
+'Cuts the nodes on phStack in two until each has two things at most. From number copies on, things are copies of objects,
+'which get nodes of their own.
+SUB phSplit (waiting AS LONG, copies AS LONG)
+    DIM AS LONG i, n, sp, first, count, axis, bin, best, bestAxis, l, r, k, side
+    DIM AS SINGLE cost, bestCost, spread, f
+    DIM AS SINGLE cLow(2), cHigh(2)
+    CONST BINS = 12
+    DIM AS SINGLE bl(BINS, 2), bh(BINS, 2), sl(2), sh(2), rightArea(BINS)
+    DIM AS LONG bc(BINS), rightCount(BINS)
+    $CHECKING:OFF
+    sp = waiting
     DO WHILE sp
-        sp = sp - 1: n = stack(sp)
+        sp = sp - 1: n = phStack(sp)
         first = phNode(n).first: count = phNode(n).count
         FOR k = 0 TO 2: sl(k) = 1E30: sh(k) = -1E30: cLow(k) = 1E30: cHigh(k) = -1E30: NEXT
         FOR i = first TO first + count - 1
             FOR k = 0 TO 2
-                IF low(order(i), k) < sl(k) THEN sl(k) = low(order(i), k)
-                IF high(order(i), k) > sh(k) THEN sh(k) = high(order(i), k)
-                IF mid(order(i), k) < cLow(k) THEN cLow(k) = mid(order(i), k)
-                IF mid(order(i), k) > cHigh(k) THEN cHigh(k) = mid(order(i), k)
+                IF phLo(phOrder(i), k) < sl(k) THEN sl(k) = phLo(phOrder(i), k)
+                IF phHi(phOrder(i), k) > sh(k) THEN sh(k) = phHi(phOrder(i), k)
+                IF phMid(phOrder(i), k) < cLow(k) THEN cLow(k) = phMid(phOrder(i), k)
+                IF phMid(phOrder(i), k) > cHigh(k) THEN cHigh(k) = phMid(phOrder(i), k)
             NEXT
         NEXT
         phNode(n).lx = sl(0): phNode(n).ly = sl(1): phNode(n).lz = sl(2)
         phNode(n).hx = sh(0): phNode(n).hy = sh(1): phNode(n).hz = sh(2)
-        IF count <= 2 THEN _CONTINUE
+        IF count = 1 THEN _CONTINUE
+        IF count = 2 THEN
+            IF phOrder(first) < copies AND phOrder(first + 1) < copies THEN _CONTINUE
+        END IF
 
         'where to cut it in two: the place which leaves the smallest boxes with the fewest things
         bestCost = 1E30
         FOR axis = 0 TO 2
-            wide = cHigh(axis) - cLow(axis)
-            IF wide <= 0 THEN _CONTINUE
-            f = BINS * .9999 / wide
+            spread = cHigh(axis) - cLow(axis)
+            IF spread <= 0 THEN _CONTINUE
+            f = BINS * .9999 / spread
             FOR bin = 0 TO BINS - 1
                 bc(bin) = 0
                 FOR k = 0 TO 2: bl(bin, k) = 1E30: bh(bin, k) = -1E30: NEXT
             NEXT
             FOR i = first TO first + count - 1
-                bin = INT((mid(order(i), axis) - cLow(axis)) * f)
+                bin = INT((phMid(phOrder(i), axis) - cLow(axis)) * f)
                 bc(bin) = bc(bin) + 1
                 FOR k = 0 TO 2
-                    IF low(order(i), k) < bl(bin, k) THEN bl(bin, k) = low(order(i), k)
-                    IF high(order(i), k) > bh(bin, k) THEN bh(bin, k) = high(order(i), k)
+                    IF phLo(phOrder(i), k) < bl(bin, k) THEN bl(bin, k) = phLo(phOrder(i), k)
+                    IF phHi(phOrder(i), k) > bh(bin, k) THEN bh(bin, k) = phHi(phOrder(i), k)
                 NEXT
             NEXT
             FOR k = 0 TO 2: sl(k) = 1E30: sh(k) = -1E30: NEXT
@@ -235,52 +471,19 @@ SUB phBuild
         IF bestCost < 1E30 THEN
             f = BINS * .9999 / (cHigh(bestAxis) - cLow(bestAxis))
             FOR i = first TO first + count - 1
-                IF INT((mid(order(i), bestAxis) - cLow(bestAxis)) * f) <= best THEN SWAP order(i), order(l): l = l + 1
+                IF INT((phMid(phOrder(i), bestAxis) - cLow(bestAxis)) * f) <= best THEN SWAP phOrder(i), phOrder(l): l = l + 1
             NEXT
         END IF
         IF l = first OR l = first + count THEN l = first + count \ 2 'all in the same place
         phNode(n).first = phNodes: phNode(n).count = 0
         phNode(phNodes).first = first: phNode(phNodes).count = l - first
-        moves(phNodes) = moves(n): moves(phNodes + 1) = moves(n): deep(phNodes) = deep(n) + 1: deep(phNodes + 1) = deep(n) + 1
+        phMoves(phNodes) = phMoves(n): phMoves(phNodes + 1) = phMoves(n): phDeep(phNodes) = phDeep(n) + 1: phDeep(phNodes + 1) = phDeep(n) + 1
         phNode(phNodes + 1).first = l: phNode(phNodes + 1).count = first + count - l
         side = 0: IF phNode(phNodes).count < phNode(phNodes + 1).count THEN side = 1 'the bigger one waits: a short list
-        stack(sp) = phNodes + side: stack(sp + 1) = phNodes + 1 - side: sp = sp + 2
+        phStack(sp) = phNodes + side: phStack(sp + 1) = phNodes + 1 - side: sp = sp + 2
         phNodes = phNodes + 2
     LOOP
 
-    REDIM phSorted(phThings) AS phThingType
-    phMovers = 0
-    FOR i = 0 TO phActors - 1: phMovers = phMovers + phActor(i).things: NEXT
-    REDIM phWhich(phMovers * 4) AS LONG
-    k = 0
-    FOR i = 0 TO phThings - 1
-        phSorted(i) = phThing(order(i))
-        IF phSorted(i).kind >= 4 THEN 'which corners it has, for fill.glsl
-            phWhich(k) = phSorted(i).nx0: phWhich(k + 1) = phSorted(i).nx1: phWhich(k + 2) = phSorted(i).nx2: phWhich(k + 3) = i
-            k = k + 4
-        END IF
-    NEXT
-    'the boxes to fit again in each frame, the innermost first
-    best = 0
-    FOR i = 0 TO phNodes - 1
-        IF moves(i) AND deep(i) > best THEN best = deep(i)
-    NEXT
-    REDIM phRefit(phNodes) AS LONG, phLevel(best + 1) AS LONG
-    phLevels = 0: l = 0
-    IF phActors THEN
-        REDIM each(best + 1) AS LONG
-        FOR i = 0 TO phNodes - 1
-            IF moves(i) THEN each(best - deep(i)) = each(best - deep(i)) + 1
-        NEXT
-        FOR i = 0 TO best: phLevel(i) = l: l = l + each(i): each(i) = phLevel(i): NEXT
-        phLevel(best + 1) = l: phLevels = best + 1
-        FOR i = 0 TO phNodes - 1
-            IF moves(i) THEN phRefit(each(best - deep(i))) = i: each(best - deep(i)) = each(best - deep(i)) + 1
-        NEXT
-    END IF
-    phActing = phActors
-    phSceneSerial = phSceneSerial + 1
-    phUpload = -1
     $CHECKING:ON
 END SUB
 
@@ -399,6 +602,10 @@ FUNCTION phPart$ (names AS STRING) 'joins shader files
             CASE "weatherMaterial": s = s + _EMBEDDED$("phSweatherMaterial")
             CASE "sky": s = s + _EMBEDDED$("phSsky")
             CASE "sky2": s = s + _EMBEDDED$("phSsky2")
+            CASE "land"
+                $IF PH_LAND = DEFINED THEN
+                    s = s + _EMBEDDED$("phSland")
+                $END IF
             CASE "trace": s = s + _EMBEDDED$("phStrace")
             CASE "filter": s = s + _EMBEDDED$("phSfilter")
             CASE "final": s = s + _EMBEDDED$("phSfinal")
@@ -513,7 +720,7 @@ END SUB
 
 'Draws everything. Call it from SUB _GL.
 SUB phDraw STATIC
-    DIM AS LONG started, frame, w, h, tw, th, oldTw, oldTh, i, now, before, still, changed, steps, src, dst, cloudNow, cloudOld, marchW, marchH, moving, serial, haveCloud, oldMode, metal, wasMetal
+    DIM AS LONG started, frame, w, h, tw, th, oldTw, oldTh, i, now, before, still, changed, steps, src, dst, cloudNow, cloudOld, marchW, marchH, moving, serial, haveCloud, oldMode, metal, wasMetal, hasLand, other
     DIM AS _UNSIGNED LONG fbo, vao, pTrans, pMulti, pView, pProbe, pShape, pDetail, pWeather, pShadow, pSky, pMarch, pTemporal, pTrace, pDemod, pAtrous, pFinal
     DIM AS _UNSIGNED LONG tTrans, tMulti, tView, tProbe, tShape, tDetail, tWeather, tShadow, tSky, tMarch, tCloud(1), tAccum(1), tGuide(1), tAlbedo(1), tBlur(1), tForm, tShare(10), buf(3), tbo(3), three(2)
     DIM v(3) AS LONG
@@ -536,7 +743,11 @@ SUB phDraw STATIC
         _glGenVertexArrays 1, _OFFSET(vao)
         _glGenFramebuffers 1, _OFFSET(fbo)
         CONST PH_ATMO = "compat common air atmosphere "
-        CONST PH_TRACE = "atmosphere cloudsIn sky cloudsRead physicalSky sky2 weatherMaterial trace"
+        $IF PH_LAND = DEFINED THEN
+            CONST PH_TRACE = "atmosphere cloudsIn sky cloudsRead physicalSky sky2 weatherMaterial LAND land trace"
+        $ELSE
+            CONST PH_TRACE = "atmosphere cloudsIn sky cloudsRead physicalSky sky2 weatherMaterial trace"
+        $END IF
         CONST PH_CLOUDMAPS = "CLOUD_SAMPLE_SHADOW(uv)=textureLod(cloudShadowTex,uv,0.0) CLOUD_SAMPLE_SKY(uv)=textureLod(cloudSkyTex,uv,0.0) "
         CONST PH_CLOUDS = "compat common cloudsIn cloudsRead cloudsCommon cloudsDepth cloudsPasses cloudsMain"
         pTrans = phMakeProgram~&("ATMO_PASS_TRANSMITTANCE " + PH_ATMO + "atmospherePasses tables")
@@ -595,18 +806,27 @@ SUB phDraw STATIC
     IF ABS(ph.weather - current) <= a THEN current = _CLAMP(ph.weather, 0, 1) ELSE current = current + SGN(ph.weather - current) * a
     oc = phStep(0, .6, current)
     precip = phStep(.45, 1, current)
-    cold = phStep(2.4, 2.8, ph.season)
+    a = ph.season - 4 * INT(ph.season / 4): cold = phStep(2.4, 2.8, a) * (1 - phStep(3.4, 3.7, a))
+    hasLand = 0
+    $IF PH_LAND = DEFINED THEN
+        hasLand = phLandOn
+        IF hasLand THEN cold = phStep(2.2, .2, phWarmth(ph.season) - land.colder * ph.z)
+    $END IF
     snowPart = _MAX(_CLAMP(ph.snow, 0, 1), cold)
     rain = precip * (1 - snowPart): snowing = precip * snowPart
-    IF rain >= ph.wetness THEN
+    IF hasLand THEN
+        wet = ph.wetness 'phLandStep changes it
+    ELSEIF rain >= ph.wetness THEN
         ph.wetness = ph.wetness + (rain - ph.wetness) * (1 - EXP(-dt / 6))
     ELSE
         ph.wetness = _MAX(rain, ph.wetness - dt * (1 + 3 * _CLAMP(sunZ * 8, 0, 1) * (1 - oc)) / 90)
     END IF
-    IF ph.wetness < .002 THEN ph.wetness = 0
-    IF snowing > 0 THEN ph.snowLying = _MIN(ph.snowLying + snowing * dt / _MAX(ph.snowTime, .1), 1)
-    IF snowing = 0 AND cold = 0 THEN ph.snowLying = _MAX(ph.snowLying - dt / _MAX(ph.snowTime * 2, .1), 0)
-    wet = ph.wetness
+    IF hasLand = 0 THEN
+        IF ph.wetness < .002 THEN ph.wetness = 0
+        IF snowing > 0 THEN ph.snowLying = _MIN(ph.snowLying + snowing * dt / _MAX(ph.snowTime, .1), 1)
+        IF snowing = 0 AND cold = 0 THEN ph.snowLying = _MAX(ph.snowLying - dt / _MAX(ph.snowTime * 2, .1), 0)
+        wet = ph.wetness
+    END IF
 
     'lightning
     ph.flash = ph.flash * EXP(-dt * 7)
@@ -622,6 +842,9 @@ SUB phDraw STATIC
     phHeaven ph.hour, dec, sunX, sunY, sunZ
     phHeaven ph.hour + 10.6, -dec * .8, moonX, moonY, moonZ
     ph.sunHeight = _R2D(_ASIN(_CLAMP(sunZ, -1, 1)))
+    $IF PH_LAND = DEFINED THEN
+        IF hasLand THEN phLandStep dt, precip, sunX, sunY, sunZ
+    $END IF
     IF ph.sunHeight > -1.5 OR moonZ <= 0 THEN lx = sunX: ly = sunY: lz = sunZ ELSE lx = moonX: ly = moonY: lz = moonZ
     up = _CLAMP((lz + .02) / .04, 0, 1): sunUp = up
     'how bright the picture has to be made: like eyes, which get used to the dark
@@ -629,6 +852,7 @@ SUB phDraw STATIC
     IF a > 0 THEN exposure = phMix(2.6, 1.35, a / 8) ELSE exposure = 2.6 * EXP(-a * .19)
     exposure = exposure * (1 + 1.5 * oc + .5 * snowing)
     glare = ph.flash * 1.2 / exposure 'dazzles as much by night as by day
+    IF hasLand THEN exposure = exposure * (1 + _MIN(ph.snowLying, 1) * (1 - .6 * oc) * (1 - .9 * phStep(10, 50, ph.sunHeight))) 'or snow would be gray
     exposure = exposure * ph.exposure
     dark = phMix(1, .45, oc) * phMix(1, .7, rain)
 
@@ -720,7 +944,12 @@ SUB phDraw STATIC
         IF changed THEN cap = 12
         IF serial <> phSceneSerial THEN cap = 4
     END IF
+    other = serial <> phSceneSerial 'then each place has to be looked for, as if the camera had moved
     IF moving THEN cap = _MIN(cap, 16)
+    $IF PH_LAND = DEFINED THEN
+        IF phLandMoving THEN cap = _MIN(cap, 32): ph.gathered = 0
+        IF phLandEdited THEN cap = _MIN(cap, 6): ph.gathered = 0: phLandEdited = 0: other = -1
+    $END IF
     'after a leap in time the old light is worth nothing
     jump = ABS(ph.hour - wasHour): IF jump > 12 THEN jump = 24 - jump
     jump = _MAX(_MAX(jump, ABS(ph.season - wasSeason)), _MAX(ABS(current - wasWeather), ABS(ph.snowLying - wasSnow)))
@@ -809,7 +1038,7 @@ SUB phDraw STATIC
     ph1i "maxBounces", i
     ph1f "clampAt", 12
     ph1f "historyCap", cap
-    ph1i "cameraStill", -still
+    ph1i "cameraStill", -(still AND NOT other)
     ph1i "lampCount", phLamps
     IF phLamps THEN
         IF ph.hardware THEN
@@ -820,10 +1049,15 @@ SUB phDraw STATIC
             _glUniform4fv _glGetUniformLocation(pTrace, "lampColors"), phLamps, _OFFSET(phLampLight())
         END IF
     END IF
-    a = _CLAMP(1 - ph.season, 0, 1): b = _CLAMP(1 - ABS(ph.season - 2), 0, 1): c = _CLAMP(ph.season - 2, 0, 1)
+    c = ph.season - 4 * INT(ph.season / 4)
+    a = phStep(0, 1, _MAX(1 - c, c - 3)): b = phStep(0, 1, 1 - ABS(c - 2)): c = phStep(0, 1, 1 - ABS(c - 3))
     ph4f "season", a, b, c, -(a + b + c > 0)
     a = phStep(0, .06, ph.snowLying): b = phMix(phLow + (phHigh - phLow) * .8, phLow - 3, ph.snowLying)
     ph4f "snowCover", a, b, wet * (1 - a), 0
+    $IF PH_LAND = DEFINED THEN
+        ph1i "landTex", 4 'it needs a place of its own even without ground
+        IF hasLand THEN phLandGive ph.hardware ELSE ph4f "landShape", 1, 1, 0, 0
+    $END IF
     IF ph.hardware THEN
         phCopy tTrans, _GL_TEXTURE_2D, tShare(0), _GL_TEXTURE_RECTANGLE, 256, 64
         phCopy tView, _GL_TEXTURE_2D, tShare(1), _GL_TEXTURE_RECTANGLE, 256, 128
@@ -921,6 +1155,9 @@ SUB phDraw STATIC
         _glActiveTexture _GL_TEXTURE0 + i
         IF i > 11 THEN _glBindTexture _GL_TEXTURE_BUFFER, 0 ELSE _glBindTexture _GL_TEXTURE_2D, 0
     NEXT
+    $IF PH_LAND = DEFINED THEN
+        _glActiveTexture _GL_TEXTURE4: _glBindTexture _GL_TEXTURE_BUFFER, 0: _glActiveTexture _GL_TEXTURE0
+    $END IF
     _glUseProgram 0
     _glBindVertexArray 0
     i = _glGetError
