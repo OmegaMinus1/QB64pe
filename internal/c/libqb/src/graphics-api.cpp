@@ -28,10 +28,7 @@ std::vector<GraphicsApi> GraphicsApi_GetCandidates() {
 #endif
     } else if (requested == "metal") {
 #ifdef QB64_MACOSX
-        if (program_uses_opengl)
-            libqb_log_warn("Metal was requested, but this program uses OpenGL commands");
-        else
-            candidates.push_back(GraphicsApi::Metal);
+        candidates.push_back(GraphicsApi::Metal);
 #else
         libqb_log_warn("Metal was requested, but only exists on macOS");
 #endif

@@ -68,6 +68,8 @@ ifeq ($(OS),osx)
 libqb-objs-y$(DEP_CONSOLE_ONLY) += $(PATH_LIBQB)/src/renderer-mtl.o
 libqb-objs-y += $(PATH_LIBQB)/src/window-surface-mtl.o
 libqb-objs-y += $(PATH_LIBQB)/src/metal-context.o
+libqb-objs-y += $(PATH_LIBQB)/src/mac-offscreen-gl.o
+libqb-objs-y += $(PATH_LIBQB)/src/mac-gl-window.o
 endif
 
 # The Windows drawable is header-only; changing it must rebuild its owner.
@@ -79,6 +81,8 @@ endif
 # The same goes for the additional OpenGL context on macOS
 ifeq ($(OS),osx)
 $(PATH_LIBQB)/src/renderer-gl.o: $(PATH_LIBQB)/include/mac-core-gl.h
+$(PATH_LIBQB)/src/renderer-gl.o $(PATH_LIBQB)/src/mac-gl-window.o $(PATH_LIBQB)/src/mac-offscreen-gl.o $(PATH_LIBQB)/src/renderer-mtl.o $(PATH_LIBQB)/src/window-surface-mtl.o: $(PATH_LIBQB)/include/mac-gl-window.h
+$(PATH_LIBQB)/src/mac-offscreen-gl.o $(PATH_LIBQB)/src/renderer-mtl.o $(PATH_LIBQB)/src/window-surface-mtl.o: $(PATH_LIBQB)/include/mac-offscreen-gl.h
 endif
 
 # The native-damage query is shared by the window owner and refresh wrapper.

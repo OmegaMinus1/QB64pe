@@ -10,6 +10,7 @@
 #include "graphics.h"
 #include "gui.h"
 #include "logging.h"
+#include "mac-offscreen-gl.h"
 #include "metal-context.h"
 #include "metal-shaders.h"
 #include "renderer.h"
@@ -19,6 +20,9 @@
 #include <cstring>
 #include <unordered_map>
 #include <vector>
+
+// The OpenGL implementation, it takes care of the state for SUB _GL
+Renderer &Renderer_GetOpenGL();
 
 class RendererMTL final : public Renderer {
   public:
@@ -49,6 +53,8 @@ class RendererMTL final : public Renderer {
                 depth_states[i] = [context->Device() newDepthStencilStateWithDescriptor:descriptor];
             }
         }
+        if (MacOffscreenGL_Get())
+            Renderer_GetOpenGL().Initialize();
     }
 
     bool SupportsRenderTargets() const override {
@@ -237,6 +243,7 @@ class RendererMTL final : public Renderer {
         constants.matrix[15] = 1.0f;
         view_w = viewport_w;
         view_h = viewport_h;
+        view_changed = true;
     }
 
     void SetView3D(int32_t w, int32_t h, int32_t viewport_w, int32_t viewport_h, float fov, bool) override {
@@ -252,6 +259,7 @@ class RendererMTL final : public Renderer {
         constants.matrix[14] = float(near_plane * far_plane / (near_plane - far_plane));
         view_w = viewport_w;
         view_h = viewport_h;
+        view_changed = true;
     }
 
     /* Drawing */
@@ -283,7 +291,7 @@ class RendererMTL final : public Renderer {
                 return;
         }
 
-        const auto pipeline = GetPipeline(*context, bound_target == 0, target.depth != nil);
+        const auto pipeline = GetPipeline(*context, blend, bound_target == 0, target.depth != nil);
         const auto encoder = pipeline ? context->BeginRendering(target.color, target.depth) : nil;
         if (!encoder)
             return;
@@ -316,11 +324,77 @@ class RendererMTL final : public Renderer {
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:NSUInteger(vertex_count)];
     }
 
-    /* SUB _GL: programs with it do not use Metal */
+    /* SUB _GL: this draws with OpenGL to memory shared with Metal, see mac-offscreen-gl.h */
 
-    void ResetState() override {}
+    void ResetState() override {
+        blend = false;
+        BindRenderTarget(0);
+        ClearDepth();
+    }
 
-    void EndUserCode() override {}
+    void BeginUserCode() override {
+        auto context = MetalContext_Get();
+        auto gl = MacOffscreenGL_Get();
+        if (!context || !gl || !context->window_color)
+            return;
+
+        const int32_t window_w = int32_t(context->window_color.width);
+        const int32_t window_h = int32_t(context->window_color.height);
+        const auto surface = gl->Prepare(window_w, window_h);
+        if (!surface) {
+            gl_image = nil;
+        } else if (!gl_image || gl_image.iosurface != surface) {
+            @autoreleasepool {
+                auto descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MetalContext::color_format
+                                                                                     width:context->window_color.width
+                                                                                    height:context->window_color.height
+                                                                                 mipmapped:NO];
+                descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+                descriptor.storageMode = context->Device().hasUnifiedMemory ? MTLStorageModeShared : MTLStorageModeManaged;
+                gl_image = [context->Device() newTextureWithDescriptor:descriptor iosurface:surface plane:0];
+                if (!gl_image)
+                    libqb_log_error("Metal: cannot use the picture of SUB _GL");
+            }
+        }
+
+        // SUB _GL starts with what was drawn to the window before
+        if (gl_image) {
+            context->CopyWindow(gl_image);
+            context->Submit();
+        }
+        auto &renderer = Renderer_GetOpenGL();
+        renderer.ResetState();
+        if (gl_image)
+            gl->Load();
+        // The program may have its own viewport, which stays until something else is drawn or the size of the window changes
+        if (view_changed)
+            gl->SetViewport(view_w, view_h);
+        else if (window_w != user_w || window_h != user_h)
+            gl->SetViewport(window_w, window_h);
+        view_changed = false;
+        user_w = window_w;
+        user_h = window_h;
+        renderer.BeginUserCode();
+    }
+
+    void EndUserCode() override {
+        auto context = MetalContext_Get();
+        auto gl = MacOffscreenGL_Get();
+        if (!context || !gl)
+            return;
+
+        Renderer_GetOpenGL().EndUserCode();
+
+        // This is also used for clearing the window, as it has the same context with OpenGL
+        float color[4];
+        gl->GetClearColor(color);
+        context->clear_color = MTLClearColorMake(color[0], color[1], color[2], color[3]);
+
+        if (gl_image) {
+            gl->Store();
+            DrawUserImage(*context);
+        }
+    }
 
   private:
     // These two are the same as in the shaders
@@ -390,9 +464,29 @@ class RendererMTL final : public Renderer {
         return copy;
     }
 
+    // Replaces the content of the window with the picture of SUB _GL, which has the first row at the bottom
+    void DrawUserImage(MetalContext &context) {
+        const auto pipeline = GetPipeline(context, false, true, true);
+        const auto encoder = pipeline ? context.BeginRendering(context.window_color, context.window_depth) : nil;
+        if (!encoder)
+            return;
+        static const Vertex vertices[] = {{-1, -1, 0, 0, 0}, {1, -1, 0, 1, 0}, {-1, 1, 0, 0, 1}, {1, -1, 0, 1, 0}, {-1, 1, 0, 0, 1}, {1, 1, 0, 1, 1}};
+        static const Constants unchanged = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, -1.0f, {}};
+        [encoder setRenderPipelineState:pipeline];
+        [encoder setDepthStencilState:depth_states[0]];
+        [encoder setCullMode:MTLCullModeNone];
+        [encoder setViewport:{0, 0, double(context.window_color.width), double(context.window_color.height), 0, 1}];
+        [encoder setVertexBytes:vertices length:sizeof(vertices) atIndex:0];
+        [encoder setVertexBytes:&unchanged length:sizeof(unchanged) atIndex:1];
+        [encoder setFragmentBytes:&unchanged length:sizeof(unchanged) atIndex:1];
+        [encoder setFragmentTexture:gl_image atIndex:0];
+        [encoder setFragmentSamplerState:samplers[0] atIndex:0];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
+    }
+
     // Pipelines are created when they are needed first
-    id<MTLRenderPipelineState> GetPipeline(MetalContext &context, bool is_window, bool has_depth) {
-        const int index = (blend ? 1 : 0) | (is_window ? 2 : 0) | (has_depth ? 4 : 0);
+    id<MTLRenderPipelineState> GetPipeline(MetalContext &context, bool blending, bool is_window, bool has_depth) {
+        const int index = (blending ? 1 : 0) | (is_window ? 2 : 0) | (has_depth ? 4 : 0);
         if (pipelines[index] || pipeline_failed[index] || !vertex_function || !fragment_function)
             return pipelines[index];
 
@@ -404,7 +498,7 @@ class RendererMTL final : public Renderer {
             descriptor.depthAttachmentPixelFormat = has_depth ? MetalContext::depth_format : MTLPixelFormatInvalid;
             auto color = descriptor.colorAttachments[0];
             color.pixelFormat = MetalContext::color_format;
-            color.blendingEnabled = blend;
+            color.blendingEnabled = blending;
             color.sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
             color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
             color.sourceAlphaBlendFactor = MTLBlendFactorOne;
@@ -445,6 +539,10 @@ class RendererMTL final : public Renderer {
     int32_t cull_mode = CULL_MODE__NONE;
     int32_t view_w = 0;
     int32_t view_h = 0;
+    bool view_changed = false;
+    int32_t user_w = 0; // the size of the window for the last SUB _GL
+    int32_t user_h = 0;
+    id<MTLTexture> gl_image = nil; // the picture of SUB _GL
     Constants constants = {{}, -1.0f, {}};
 };
 

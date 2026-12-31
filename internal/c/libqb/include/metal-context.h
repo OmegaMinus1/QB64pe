@@ -50,16 +50,21 @@ class MetalContext {
 
     // Starts drawing to a target, or continues with it. Changing the target or clearing needs EndRendering() before.
     // The depth image can be nil. Returns nil if this is not possible.
-    id<MTLRenderCommandEncoder> BeginRendering(id<MTLTexture> color, id<MTLTexture> depth, bool clear_color = false, bool clear_depth = false);
+    id<MTLRenderCommandEncoder> BeginRendering(id<MTLTexture> color, id<MTLTexture> depth, bool clears_color = false, bool clears_depth = false);
     void EndRendering();
 
     // Adjusts the images below to the size of the window, call this before drawing a new frame
     void PrepareWindow();
+    // Copies the window to a texture of the same size
+    void CopyWindow(id<MTLTexture> target);
+    // Starts processing the commands so far. What they change can be used by others afterwards.
+    void Submit();
     // Finishes the frame. Returns false if it could not be shown.
     bool Present();
 
     id<MTLTexture> window_color = nil;
     id<MTLTexture> window_depth = nil;
+    MTLClearColor clear_color = MTLClearColorMake(0, 0, 0, 1);
 
   private:
     struct Block {

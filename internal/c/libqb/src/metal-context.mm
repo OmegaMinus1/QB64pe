@@ -118,19 +118,19 @@ MetalSlice MetalContext::Allocate(NSUInteger size) {
     return slice;
 }
 
-id<MTLRenderCommandEncoder> MetalContext::BeginRendering(id<MTLTexture> color, id<MTLTexture> depth, bool clear_color, bool clear_depth) {
+id<MTLRenderCommandEncoder> MetalContext::BeginRendering(id<MTLTexture> color, id<MTLTexture> depth, bool clears_color, bool clears_depth) {
     if (encoder || !color)
         return encoder;
 
     @autoreleasepool {
         auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = color;
-        pass.colorAttachments[0].loadAction = clear_color ? MTLLoadActionClear : MTLLoadActionLoad;
+        pass.colorAttachments[0].loadAction = clears_color ? MTLLoadActionClear : MTLLoadActionLoad;
         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+        pass.colorAttachments[0].clearColor = clear_color;
         if (depth) {
             pass.depthAttachment.texture = depth;
-            pass.depthAttachment.loadAction = clear_depth ? MTLLoadActionClear : MTLLoadActionLoad;
+            pass.depthAttachment.loadAction = clears_depth ? MTLLoadActionClear : MTLLoadActionLoad;
             pass.depthAttachment.storeAction = MTLStoreActionStore;
             pass.depthAttachment.clearDepth = 1;
         }
@@ -168,6 +168,29 @@ void MetalContext::PrepareWindow() {
     }
 }
 
+void MetalContext::CopyWindow(id<MTLTexture> target) {
+    @autoreleasepool {
+        EndRendering();
+        auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = window_color;
+        pass.colorAttachments[0].resolveTexture = target;
+        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        [[Commands() renderCommandEncoderWithDescriptor:pass] endEncoding];
+    }
+}
+
+void MetalContext::Submit() {
+    @autoreleasepool {
+        EndRendering();
+        auto commands = Commands();
+        [commands commit];
+        [commands waitUntilScheduled];
+        // Commands are processed in order, so waiting for the last ones of a frame is sufficient
+        frames[frame_number % frame_count].commands = nil;
+    }
+}
+
 bool MetalContext::Present() {
     @autoreleasepool {
         EndRendering();
@@ -181,12 +204,7 @@ bool MetalContext::Present() {
         id<CAMetalDrawable> drawable = window_color ? [layer nextDrawable] : nil;
         const bool show = drawable && drawable.texture.width == window_color.width && drawable.texture.height == window_color.height;
         if (show) {
-            auto pass = [MTLRenderPassDescriptor renderPassDescriptor];
-            pass.colorAttachments[0].texture = window_color;
-            pass.colorAttachments[0].resolveTexture = drawable.texture;
-            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-            pass.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
-            [[commands renderCommandEncoderWithDescriptor:pass] endEncoding];
+            CopyWindow(drawable.texture);
             if (!in_step)
                 [commands presentDrawable:drawable];
         }

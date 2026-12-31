@@ -2,7 +2,7 @@
 // Selects the graphics API used for drawing
 //
 // OpenGL is the default. The environment variable QB64PE_RENDERER asks for something else: 'vulkan' on Windows, or 'metal'
-// on macOS. OpenGL is used if this is not available. Programs using SUB _GL always use OpenGL.
+// on macOS. OpenGL is used if this is not available. Programs using SUB _GL can not use Vulkan.
 //----------------------------------------------------------------------------------------------------------------------
 
 #pragma once
