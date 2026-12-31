@@ -74,3 +74,7 @@ class WindowSurface {
 };
 
 std::unique_ptr<WindowSurface> WindowSurface_New(GraphicsApi api);
+
+// Should showing a frame wait for the screen? Not if a program with a SUB _GL asks for more frames
+// than it shows, with _FPS.
+bool WindowSurface_WaitsForScreen();

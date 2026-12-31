@@ -9,6 +9,9 @@
 
 #include <glad/gl.h>
 
+#include <chrono>
+#include <thread>
+
 #if defined(QB64_WINDOWS)
 #    define GLFW_EXPOSE_NATIVE_WIN32
 #    define GLFW_EXPOSE_NATIVE_WGL
@@ -64,6 +67,10 @@ class WindowSurfaceGL final : public WindowSurface {
         libqb_log_trace("OpenGL shading language version: %s", glGetString(GL_SHADING_LANGUAGE_VERSION));
 
         glfwSwapInterval(1);
+        waits = true;
+#if defined(QB64_MACOSX)
+        last_frame = nullptr; // of a former window, and gone with its context
+#endif
 
         return true;
     }
@@ -78,6 +85,10 @@ class WindowSurfaceGL final : public WindowSurface {
     }
 
     bool Present() override {
+        if (const bool wait = WindowSurface_WaitsForScreen(); wait != waits) {
+            waits = wait;
+            glfwSwapInterval(wait ? 1 : 0);
+        }
 #if defined(QB64_WINDOWS)
         // GLFW's unmodified swap function targets its parent DC. Present
         // the drawable actually used for rendering when libqb owns one.
@@ -131,16 +142,32 @@ class WindowSurfaceGL final : public WindowSurface {
   private:
     // Drivers may return from swapping at once, and wait for the screen in one of the next OpenGL calls. With a
     // SUB _GL that would be inside of it, where the BASIC program is paused: it would get to run a few statements
-    // a frame only. So the waiting is done here, while the program runs. macOS doesn't need this, and heavy scenes
-    // would get slower there.
-    static void FinishFrame() {
-#if !defined(QB64_MACOSX)
-        if (program_uses_opengl)
-            glFinish();
+    // a frame only. So the waiting is done here, while the program runs. macOS only waits for the frame before, as heavy
+    // scenes get slower if the processor and the graphics card never work at the same time.
+    void FinishFrame() {
+        if (!program_uses_opengl)
+            return;
+#if defined(QB64_MACOSX)
+        if (!glFenceSync || !glClientWaitSync || !glDeleteSync)
+            return;
+        if (last_frame) {
+            // The driver would keep the processor busy if it was asked to wait. At most a second.
+            for (int i = 0; i < 5000 && glClientWaitSync(last_frame, 0, 0) == GL_TIMEOUT_EXPIRED; i++)
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            glDeleteSync(last_frame);
+        }
+        last_frame = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        glFlush();
+#else
+        glFinish();
 #endif
     }
 
     GLFWwindow *window = nullptr;
+    bool waits = true; // for the screen, before showing a frame
+#if defined(QB64_MACOSX)
+    GLsync last_frame = nullptr; // signaled when the graphics card has finished it
+#endif
 #if defined(QB64_WINDOWS)
     WinWglSurface winSurface; // libqb owns the drawable, GLFW owns the context
 #endif

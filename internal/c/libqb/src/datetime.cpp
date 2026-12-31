@@ -4,12 +4,16 @@
 #include "datetime.h"
 #include "error_handle.h"
 #include "event.h"
+#include "gui.h"
 #include "qbs.h"
 #include "rounding.h"
 #include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <thread>
+
+// Is there a SUB _GL? See libqb.cpp
+extern const bool program_uses_opengl;
 
 static std::chrono::steady_clock::time_point g_TimeStart;
 
@@ -81,6 +85,18 @@ double func_timer(double accuracy, int32_t passed) {
     return result;
 }
 
+// SUB _GL runs while the program stands still. A sleeping program does, but could only say so after waking up, and the
+// window would wait for that. So it is announced before.
+template <class Duration> static void sleep_idle(Duration duration) {
+    if (!program_uses_opengl) {
+        std::this_thread::sleep_for(duration);
+        return;
+    }
+    gui_modal_lock_begin();
+    std::this_thread::sleep_for(duration);
+    gui_modal_lock_end();
+}
+
 void sub__delay(double seconds) {
     if (new_error)
         return;
@@ -102,11 +118,11 @@ void sub__delay(double seconds) {
 
         // If >= 10 ms remaining then sleep 9 ms and poll events
         if (remaining_us >= 10000) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(9));
+            sleep_idle(std::chrono::milliseconds(9));
             evnt(0); // event polling
         } else {
             // Final sleep
-            std::this_thread::sleep_for(std::chrono::microseconds(remaining_us));
+            sleep_idle(std::chrono::microseconds(remaining_us));
         }
     }
 }
@@ -152,10 +168,10 @@ void sub__limit(double fps) {
             int64_t remaining = frame_us - elapsed_us;
 
             if (remaining >= 10000) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(9));
+                sleep_idle(std::chrono::milliseconds(9));
                 evnt(0); // event polling
             } else {
-                std::this_thread::sleep_for(std::chrono::microseconds(remaining));
+                sleep_idle(std::chrono::microseconds(remaining));
             }
 
             // Loop again to re-evaluate timing

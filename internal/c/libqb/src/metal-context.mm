@@ -2,6 +2,7 @@
 
 #include "logging.h"
 #include "metal-context.h"
+#include "window-surface.h"
 
 #include <Cocoa/Cocoa.h>
 
@@ -199,6 +200,8 @@ bool MetalContext::Present() {
         // Without this the picture would lag behind the frame of the window while the user resizes it
         const bool in_step = glfwGetCocoaView(window) && [glfwGetCocoaView(window) inLiveResize];
         layer.presentsWithTransaction = in_step;
+        if (const BOOL wait = WindowSurface_WaitsForScreen(); layer.displaySyncEnabled != wait)
+            layer.displaySyncEnabled = wait;
 
         // The frame must be committed in any case, as it may also contain changes of images
         id<CAMetalDrawable> drawable = window_color ? [layer nextDrawable] : nil;

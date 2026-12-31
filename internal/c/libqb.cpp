@@ -336,6 +336,7 @@ void gui_modal_lock_end() {
 #ifdef DEPENDENCY_GL
     if (display_lock_modal_count.load(std::memory_order_acquire) > 0)
         display_lock_modal_count.fetch_sub(1, std::memory_order_acq_rel);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
 
     // Close any last race where the render thread requested the display lock
     // just as the modal dialog returned. A dialog opened from SUB _GL already
@@ -25228,6 +25229,8 @@ void GLUT_DISPLAY_REQUEST() {
                 if (close_program || dont_call_sub_gl || suspend_program || stop_program)
                     goto abort_gl;
                 display_lock_request++;
+                // gui_modal_lock_end() lowers the count and then looks for a request. One of both must see the other.
+                std::atomic_thread_fence(std::memory_order_seq_cst);
                 while (display_lock_confirmed < display_lock_request) {
                     if (close_program || dont_call_sub_gl || suspend_program || stop_program)
                         goto abort_gl;

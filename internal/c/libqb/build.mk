@@ -102,6 +102,7 @@ $(PATH_LIBQB)/src/renderer-vk.o: $(PATH_LIBQB)/include/vulkan-shaders.h
 
 # The same goes for the Metal device
 $(PATH_LIBQB)/src/metal-context.o $(PATH_LIBQB)/src/renderer-mtl.o $(PATH_LIBQB)/src/window-surface-mtl.o: $(PATH_LIBQB)/include/metal-context.h
+$(PATH_LIBQB)/src/metal-context.o: $(PATH_LIBQB)/include/window-surface.h $(PATH_LIBQB)/include/graphics-api.h
 $(PATH_LIBQB)/src/renderer-mtl.o: $(PATH_LIBQB)/include/metal-shaders.h
 
 $(PATH_LIBQB)/src/%.o: $(PATH_LIBQB)/src/%.cpp
