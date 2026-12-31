@@ -56,6 +56,8 @@ float rnd(int dim)
 }
 
 //--- Finding what a ray meets --------------------------------------------------
+bool glassBlocks = false;    // for shadow rays: glass stops them
+#ifndef HARDWARE             // metaltrace.h has its own walk
 float boxEntry(int node, vec3 o, vec3 inv, float tMax)
 {
    vec3 a = (texelFetch(nodeTex, node * 2).xyz - o) * inv;
@@ -67,7 +69,6 @@ float boxEntry(int node, vec3 o, vec3 inv, float tMax)
 }
 
 // Does the ray meet a thing nearer than t?
-bool glassBlocks = false;    // for shadow rays: glass stops them
 bool meets(int i, vec3 o, vec3 d, float tMin, inout float t, inout vec2 uv, bool shadow)
 {
    vec4 a = texelFetch(thingTex, i * 6), b = texelFetch(thingTex, i * 6 + 1);
@@ -156,6 +157,7 @@ int walk(vec3 o, vec3 d, float tMin, inout float t, out vec2 uv, bool shadow)
    }
    return found;
 }
+#endif
 
 bool blocked(vec3 o, vec3 d, float dist)
 {

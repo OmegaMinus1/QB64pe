@@ -89,7 +89,7 @@ END SUB
 'Moves all characters: their bones, then their corners, their triangles and the boxes around them. With compute shaders
 'the graphics card does all but the bones; without (as on macOS) the processor does.
 SUB phMoveActors (nodeBuffer AS _UNSIGNED LONG, thingBuffer AS _UNSIGNED LONG, beforeBuffer AS _UNSIGNED LONG, moving AS LONG) STATIC
-    DIM AS LONG serial, i, k, again, wasCompute, canCompute, started, passes, n, boneCount, thingCount
+    DIM AS LONG serial, i, k, again, wasCompute, wasHardware, canCompute, started, passes, n, boneCount, thingCount
     DIM AS _UNSIGNED LONG pSkin, pFillIn, pRefit, buf(5)
     DIM AS STRING state, lastState
     DIM nothing AS _OFFSET
@@ -104,7 +104,7 @@ SUB phMoveActors (nodeBuffer AS _UNSIGNED LONG, thingBuffer AS _UNSIGNED LONG, b
             IF LEN(phError$) THEN EXIT SUB
         END IF
     END IF
-    IF canCompute = 0 THEN ph.compute = 0
+    IF canCompute = 0 THEN ph.compute = ph.hardware 'Metal can do it, too
 
     state = MKL$(ph.compute) + MKL$(ph.dualQuat)
     FOR i = 0 TO phActing - 1
@@ -112,12 +112,17 @@ SUB phMoveActors (nodeBuffer AS _UNSIGNED LONG, thingBuffer AS _UNSIGNED LONG, b
         state = state + MKL$(phActor(i).clip) + _MK$(SINGLE, phActor(i).seconds) + MKL$(phActor(i).clip2) + _MK$(SINGLE, phActor(i).seconds2) + _MK$(SINGLE, phActor(i).mix)
     NEXT
     passes = 1
-    IF serial <> phSceneSerial OR wasCompute <> ph.compute THEN
+    IF serial <> phSceneSerial OR wasCompute <> ph.compute OR wasHardware <> ph.hardware THEN
         'a new scene: what stays the same goes to the graphics card once
         boneCount = phBones: thingCount = ph.things
         passes = 2 'so "where it was" is right from the start
         REDIM phBoneRows(phBones * 12) AS SINGLE, phMoved(phCorners * 8) AS SINGLE, phBefore(thingCount * 12) AS SINGLE
-        IF ph.compute THEN
+        IF ph.hardware THEN
+            FOR i = 0 TO phActing - 1
+                k = phActor(i).model
+                phmActor phActor(i).firstThing, phActor(i).things, phActor(i).firstCorner, pmCount&(k, 0), pmData%&(k, 0), phActor(i).firstInfluence, pmCount&(k, 3), pmData%&(k, 3), phActor(i).firstBone
+            NEXT
+        ELSEIF ph.compute THEN
             _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(0): _glBufferData _GL_SHADER_STORAGE_BUFFER, phCorners * 32, nothing, _GL_STATIC_DRAW
             _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(1): _glBufferData _GL_SHADER_STORAGE_BUFFER, phInfluences * 8, nothing, _GL_STATIC_DRAW
             FOR i = 0 TO phActing - 1
@@ -129,7 +134,7 @@ SUB phMoveActors (nodeBuffer AS _UNSIGNED LONG, thingBuffer AS _UNSIGNED LONG, b
             _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(4): _glBufferData _GL_SHADER_STORAGE_BUFFER, phMovers * 16, _OFFSET(phWhich()), _GL_STATIC_DRAW
             _glBindBuffer _GL_SHADER_STORAGE_BUFFER, buf(5): _glBufferData _GL_SHADER_STORAGE_BUFFER, _MAX(phLevel(phLevels), 1) * 4, _OFFSET(phRefit()), _GL_STATIC_DRAW
         END IF
-        serial = phSceneSerial: wasCompute = ph.compute: lastState = ""
+        serial = phSceneSerial: wasCompute = ph.compute: wasHardware = ph.hardware: lastState = ""
     END IF
 
     IF state = lastState THEN
@@ -145,14 +150,14 @@ SUB phMoveActors (nodeBuffer AS _UNSIGNED LONG, thingBuffer AS _UNSIGNED LONG, b
         pmPose phActor(i).model, phActor(i).clip, phActor(i).seconds, phActor(i).clip2, phActor(i).seconds2, phActor(i).mix, ph.dualQuat, phActor(i).x, phActor(i).y, phActor(i).z, phActor(i).turned, phActor(i).size, _OFFSET(phBoneRows(phActor(i).firstBone * 12))
     NEXT
 
+    IF ph.hardware THEN phmMove _OFFSET(phBoneRows()), boneCount, ph.dualQuat, passes: EXIT SUB
     IF ph.compute = 0 THEN
         FOR i = 0 TO phActing - 1
             pmSkin phActor(i).model, _OFFSET(phBoneRows(phActor(i).firstBone * 12)), ph.dualQuat, _OFFSET(phMoved(phActor(i).firstCorner * 8))
         NEXT
         FOR i = 1 TO passes: pmFill _OFFSET(phWhich()), phMovers, _OFFSET(phMoved()), _OFFSET(phSorted()), _OFFSET(phBefore()): NEXT
+        n = thingCount - phMovers 'the characters come last in the scene
         pmRefit _OFFSET(phRefit()), phLevel(phLevels), _OFFSET(phSorted()), _OFFSET(phNode())
-        'the characters come last in the scene
-        n = thingCount - phMovers
         _glBindBuffer _GL_TEXTURE_BUFFER, thingBuffer: _glBufferSubData _GL_TEXTURE_BUFFER, n * 96, phMovers * 96, _OFFSET(phSorted(n))
         _glBindBuffer _GL_TEXTURE_BUFFER, beforeBuffer: _glBufferSubData _GL_TEXTURE_BUFFER, n * 48, phMovers * 48, _OFFSET(phBefore(n * 12))
         _glBindBuffer _GL_TEXTURE_BUFFER, nodeBuffer: _glBufferSubData _GL_TEXTURE_BUFFER, 0, phNodes * 32, _OFFSET(phNode())

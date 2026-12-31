@@ -1,6 +1,6 @@
 # Photon: sky, weather, ray tracing and path tracing
 
-A library for `SUB _GL`. You describe a scene in BASIC with balls, boxes, triangles, lamps, 3D models and moving characters, and it draws it with a sky, clouds, weather, soft shadows, reflections and glass. It needs OpenGL 3.3, so it also runs on macOS. No special ray tracing hardware is needed.
+A library for `SUB _GL`. You describe a scene in BASIC with balls, boxes, triangles, lamps, 3D models and moving characters, and it draws it with a sky, clouds, weather, soft shadows, reflections and glass. It needs OpenGL 3.3, so it also runs on macOS. No special ray tracing hardware is needed, but on Macs with an M3 or later it is used.
 
 The sky, the clouds, the weather and the way characters bend come from Matthew A Motsinger's TorquePhoton engine. [SOURCES.md](SOURCES.md) lists what came from where.
 
@@ -11,7 +11,7 @@ The sky, the clouds, the weather and the way characters bend come from Matthew A
 | [1_sky.bas](1_sky.bas) | The sky through a whole day, with sun, moon and stars | Space: stop time, `C`: clouds, `+` `-`: more or fewer clouds, `N`: season |
 | [2_weather.bas](2_weather.bas) | A village in rain, snow and lightning | `1` to `4`: clear, overcast, rain, snow, `N`: season, `T`: an hour on, Space: ray or path tracing |
 | [3_rays.bas](3_rays.bas) | Glass, metal and lamps | Space: ray or path tracing, `T`: time, `F`: denoiser, `1` `2`: full or half size, `P`: save a picture |
-| [4_character.bas](4_character.bas) | Characters which walk, run, wave and dance, moved by compute shaders | `1` to `5`: clip, Space: stop, `M`: ray or path tracing, `C`: graphics card or processor, `B`: matrices or dual quaternions, `T`: time, `P`: save a picture |
+| [4_character.bas](4_character.bas) | Characters which walk, run, wave and dance, moved by compute shaders | `1` to `5`: clip, Space: stop, `M`: ray or path tracing, `C`: graphics card or processor, `B`: matrices or dual quaternions, `H`: ray tracing hardware, `F`: 60 or as many pictures as possible, `T`: time, `P`: save a picture |
 
 Start the last one with the name of a model to see that instead, for example `4_character soldier.glb`.
 
@@ -89,7 +89,7 @@ DO
 LOOP WHILE phRunning
 ```
 
-`phPlace`, `phPlay` and `phMixIn` need no new `phBuild`. For each picture, three compute shaders move the corners with the bones ([skin.glsl](shaders/skin.glsl)), put them into the triangles ([fill.glsl](shaders/fill.glsl)) and fit the search tree around them ([refit.glsl](shaders/refit.glsl)), so shadows, reflections and glass all see the character move. Without OpenGL 4.3, as on macOS, the processor does the same work. `ph.compute` chooses between the two, and `ph.dualQuat` between matrices and dual quaternions.
+`phPlace`, `phPlay` and `phMixIn` need no new `phBuild`. For each picture, three compute shaders move the corners with the bones ([skin.glsl](shaders/skin.glsl)), put them into the triangles ([fill.glsl](shaders/fill.glsl)) and fit the search tree around them ([refit.glsl](shaders/refit.glsl)), so shadows, reflections and glass all see the character move. On Macs with ray tracing hardware, Metal does the same work. Elsewhere without OpenGL 4.3, the processor does. `ph.compute` chooses between the two, and `ph.dualQuat` between matrices and dual quaternions.
 
 `walker.glb` was made by [make_walker.py](make_walker.py), so you may use it freely.
 
@@ -110,6 +110,8 @@ Change these at any time. [photon.bi](photon.bi) has all of them, with what they
 | `ph.clouds`, `ph.cloudCover`, `ph.cloudKind`, `ph.wind`, `ph.windYaw` | The clouds |
 | `ph.scale` | Size of the traced picture, 0.25 to 1. The first thing to lower if it's slow |
 | `ph.samples`, `ph.bounces`, `ph.denoise` | Quality of the light |
+| `ph.fps` | The most pictures a second, up to 200. Starts with 60. Above your screen's rate they no longer wait for the screen, so the picture may tear |
+| `ph.hardware` | Trace with the ray tracing hardware. Stays 0 where there is none, or where it can't be used |
 
 `ph.gathered`, `ph.sunHeight`, `ph.flash` and `ph.things` are for reading. `phFly speed` moves the camera with the keys, `phSavePicture "file.png"` saves the picture, and `phError$` says what went wrong.
 
@@ -118,6 +120,21 @@ Change these at any time. [photon.bi](photon.bi) has all of them, with what they
 **Ray tracing** follows light from the sun, the sky and the lamps, with soft shadows, one bounce and reflections. It settles within a few frames, so it's right for things that move.
 
 **Path tracing** follows light as it bounces from thing to thing, up to `ph.bounces` times. The picture starts rough and gets cleaner as long as nothing moves.
+
+One path traced picture takes `ph.samples` paths for each pixel, and earlier pictures are added to it. 1 is right while things move, 16 or more for a single good picture.
+
+## Speed
+
+Pictures a second on an M5 MacBook with `4_character.bas`, 48,279 triangles and balls, characters walking, `ph.fps` at 200:
+
+| Picture | Ray tracing | Path tracing |
+|---|---|---|
+| 1000x600 (`ph.scale` 0.5) | 105 | 97 |
+| 2000x1200 | 48 | 41 |
+| 2000x1200, 4 samples | | 20 |
+| 2000x1200, 16 samples | | 7 |
+
+Of each full size picture, tracing takes 6 ms with ray tracing and 12 ms with path tracing. The sky, the clouds, the denoiser and the last pass take the rest, whatever the mode.
 
 ## Limits
 

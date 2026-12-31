@@ -319,7 +319,9 @@ END FUNCTION
 
 'For the main loop: is false after ESC, closing the window, or an error (which it shows).
 FUNCTION phRunning
-    _LIMIT 60
+    STATIC fps AS LONG
+    IF ph.fps <> fps THEN fps = _CLAMP(ph.fps, 1, 200): ph.fps = fps: _FPS fps
+    _LIMIT fps
     phRunning = -1
     IF LEN(phError$) THEN _MESSAGEBOX "Photon", phError$, "error": phRunning = 0
     IF _KEYDOWN(27) OR _EXIT THEN phRunning = 0
@@ -456,20 +458,21 @@ FUNCTION phMakeTexture~& (w AS LONG, h AS LONG, kind AS LONG, smooth AS LONG, wr
 END FUNCTION
 
 SUB ph1i (n AS STRING, v AS LONG)
-    _glUniform1i _glGetUniformLocation(phProgram, n), v
+    IF phProgram = PH_METAL THEN phmSet n + CHR$(0), v, 0, 0, 0 ELSE _glUniform1i _glGetUniformLocation(phProgram, n), v
 END SUB
 SUB ph1f (n AS STRING, v AS SINGLE)
-    _glUniform1f _glGetUniformLocation(phProgram, n), v
+    IF phProgram = PH_METAL THEN phmSet n + CHR$(0), v, 0, 0, 0 ELSE _glUniform1f _glGetUniformLocation(phProgram, n), v
 END SUB
 SUB ph2f (n AS STRING, x AS SINGLE, y AS SINGLE)
-    _glUniform2f _glGetUniformLocation(phProgram, n), x, y
+    IF phProgram = PH_METAL THEN phmSet n + CHR$(0), x, y, 0, 0 ELSE _glUniform2f _glGetUniformLocation(phProgram, n), x, y
 END SUB
 SUB ph4f (n AS STRING, x AS SINGLE, y AS SINGLE, z AS SINGLE, w AS SINGLE)
-    _glUniform4f _glGetUniformLocation(phProgram, n), x, y, z, w
+    IF phProgram = PH_METAL THEN phmSet n + CHR$(0), x, y, z, w ELSE _glUniform4f _glGetUniformLocation(phProgram, n), x, y, z, w
 END SUB
 
 'Binds a texture for the current program.
 SUB phTex (slot AS LONG, n AS STRING, t AS _UNSIGNED LONG)
+    IF phProgram = PH_METAL THEN EXIT SUB 'it has shared ones
     _glActiveTexture _GL_TEXTURE0 + slot
     _glBindTexture _GL_TEXTURE_2D, t
     ph1i n, slot
@@ -485,11 +488,34 @@ SUB phTo (w AS LONG, h AS LONG, t AS _UNSIGNED LONG) 'where the next pass draws
     _glViewport 0, 0, w, h
 END SUB
 
+'Copies a picture between a texture and one shared with Metal.
+SUB phCopy (from AS _UNSIGNED LONG, kind AS LONG, into AS _UNSIGNED LONG, intoKind AS LONG, w AS LONG, h AS LONG) STATIC
+    DIM AS _UNSIGNED LONG fbo(1), b
+    IF fbo(0) = 0 THEN _glGenFramebuffers 2, _OFFSET(fbo())
+    b = _GL_COLOR_ATTACHMENT0
+    _glBindFramebuffer _GL_READ_FRAMEBUFFER, fbo(0)
+    _glFramebufferTexture2D _GL_READ_FRAMEBUFFER, _GL_COLOR_ATTACHMENT0, kind, from, 0
+    _glBindFramebuffer _GL_DRAW_FRAMEBUFFER, fbo(1)
+    _glFramebufferTexture2D _GL_DRAW_FRAMEBUFFER, _GL_COLOR_ATTACHMENT0, intoKind, into, 0
+    _glDrawBuffers 1, _OFFSET(b)
+    _glBlitFramebuffer 0, 0, w, h, 0, 0, w, h, _GL_COLOR_BUFFER_BIT, _GL_NEAREST
+END SUB
+
+SUB phShare (place AS LONG, t AS _UNSIGNED LONG, w AS LONG, h AS LONG, whole AS LONG)
+    IF t THEN _glDeleteTextures 1, _OFFSET(t)
+    _glGenTextures 1, _OFFSET(t)
+    _glBindTexture _GL_TEXTURE_RECTANGLE, t
+    IF phmShare&(place, w, h, whole) = 0 THEN ph.hardware = 0
+    _glTexParameteri _GL_TEXTURE_RECTANGLE, _GL_TEXTURE_MIN_FILTER, _GL_NEAREST
+    _glTexParameteri _GL_TEXTURE_RECTANGLE, _GL_TEXTURE_MAG_FILTER, _GL_NEAREST
+    _glBindTexture _GL_TEXTURE_RECTANGLE, 0
+END SUB
+
 'Draws everything. Call it from SUB _GL.
 SUB phDraw STATIC
-    DIM AS LONG started, frame, w, h, tw, th, oldTw, oldTh, i, now, before, still, changed, steps, src, dst, cloudNow, cloudOld, marchW, marchH, moving, serial, haveCloud, oldMode
+    DIM AS LONG started, frame, w, h, tw, th, oldTw, oldTh, i, now, before, still, changed, steps, src, dst, cloudNow, cloudOld, marchW, marchH, moving, serial, haveCloud, oldMode, metal, wasMetal
     DIM AS _UNSIGNED LONG fbo, vao, pTrans, pMulti, pView, pProbe, pShape, pDetail, pWeather, pShadow, pSky, pMarch, pTemporal, pTrace, pDemod, pAtrous, pFinal
-    DIM AS _UNSIGNED LONG tTrans, tMulti, tView, tProbe, tShape, tDetail, tWeather, tShadow, tSky, tMarch, tCloud(1), tAccum(1), tGuide(1), tAlbedo(1), tBlur(1), tForm, buf(3), tbo(3), three(2)
+    DIM AS _UNSIGNED LONG tTrans, tMulti, tView, tProbe, tShape, tDetail, tWeather, tShadow, tSky, tMarch, tCloud(1), tAccum(1), tGuide(1), tAlbedo(1), tBlur(1), tForm, tShare(10), buf(3), tbo(3), three(2)
     DIM v(3) AS LONG
     DIM nothing AS _OFFSET
     DIM AS DOUBLE last, clock, seconds, drift(5)
@@ -510,6 +536,8 @@ SUB phDraw STATIC
         _glGenVertexArrays 1, _OFFSET(vao)
         _glGenFramebuffers 1, _OFFSET(fbo)
         CONST PH_ATMO = "compat common air atmosphere "
+        CONST PH_TRACE = "atmosphere cloudsIn sky cloudsRead physicalSky sky2 weatherMaterial trace"
+        CONST PH_CLOUDMAPS = "CLOUD_SAMPLE_SHADOW(uv)=textureLod(cloudShadowTex,uv,0.0) CLOUD_SAMPLE_SKY(uv)=textureLod(cloudSkyTex,uv,0.0) "
         CONST PH_CLOUDS = "compat common cloudsIn cloudsRead cloudsCommon cloudsDepth cloudsPasses cloudsMain"
         pTrans = phMakeProgram~&("ATMO_PASS_TRANSMITTANCE " + PH_ATMO + "atmospherePasses tables")
         pMulti = phMakeProgram~&("ATMO_PASS_MULTISCATTER " + PH_ATMO + "atmospherePasses tables")
@@ -522,7 +550,7 @@ SUB phDraw STATIC
         pSky = phMakeProgram~&("CLOUD_PASS_SKY " + PH_CLOUDS)
         pMarch = phMakeProgram~&("CLOUD_PASS_MARCH " + PH_CLOUDS)
         pTemporal = phMakeProgram~&("CLOUD_PASS_TEMPORAL " + PH_CLOUDS)
-        pTrace = phMakeProgram~&("CLOUD_SAMPLE_SHADOW(uv)=textureLod(cloudShadowTex,uv,0.0) CLOUD_SAMPLE_SKY(uv)=textureLod(cloudSkyTex,uv,0.0) " + PH_ATMO + "cloudsIn sky cloudsRead physicalSky sky2 weatherMaterial trace")
+        pTrace = phMakeProgram~&(PH_CLOUDMAPS + "compat common air " + PH_TRACE)
         pDemod = phMakeProgram~&("PASS_DEMOD filter")
         pAtrous = phMakeProgram~&("PASS_ATROUS filter")
         pFinal = phMakeProgram~&(PH_ATMO + "final")
@@ -611,11 +639,23 @@ SUB phDraw STATIC
     ux = ry * sinP: uy = -rx * sinP: uz = cosP
     halfH = TAN(_D2R(ph.fov) / 2): halfW = halfH * w / h
 
+    '--- the Mac's ray tracing hardware ---
+    IF ph.hardware AND metal = 0 THEN
+        metal = 1
+        IF phmStart&(phPart$("HARDWARE " + PH_CLOUDMAPS + "common air " + PH_TRACE) + CHR$(0)) THEN
+            metal = -1
+            phShare 0, tShare(0), 256, 64, 0: phShare 1, tShare(1), 256, 128, 0: phShare 2, tShare(2), 3, 1, 0
+            phShare 3, tShare(3), 256, 256, 0: phShare 4, tShare(4), 128, 64, 0
+        END IF
+        oldTw = 0
+    END IF
+    IF metal <> -1 THEN ph.hardware = 0
+
     '--- textures as big as the window ---
     tw = _MAX(8, INT(w * _CLAMP(ph.scale, .1, 1))): th = _MAX(8, INT(h * _CLAMP(ph.scale, .1, 1)))
     phPass
     IF tw <> oldTw OR th <> oldTh THEN
-        IF oldTw THEN
+        IF tAccum(0) THEN
             _glDeleteTextures 2, _OFFSET(tAccum()): _glDeleteTextures 2, _OFFSET(tGuide()): _glDeleteTextures 2, _OFFSET(tAlbedo())
             _glDeleteTextures 2, _OFFSET(tBlur()): _glDeleteTextures 2, _OFFSET(tCloud()): _glDeleteTextures 1, _OFFSET(tMarch): _glDeleteTextures 1, _OFFSET(tForm)
         END IF
@@ -629,9 +669,14 @@ SUB phDraw STATIC
             tCloud(i) = phMakeTexture~&(marchW, marchH, _GL_RGBA16F, -1, 0)
         NEXT
         tForm = phMakeTexture~&(tw, th, _GL_RGBA16F, 0, 0)
+        IF metal = -1 THEN
+            FOR i = 5 TO 10: phShare i, tShare(i), tw, th, (i - 5) MOD 3 < 2: NEXT
+        END IF
         tMarch = phMakeTexture~&(marchW, marchH, _GL_RGBA16F, 0, 0)
         oldCamera$ = "": haveCloud = 0: cap = 0: serial = -1
     END IF
+
+    IF ph.hardware <> wasMetal THEN wasMetal = ph.hardware: phUpload = -1: serial = -1: oldCamera$ = ""
 
     '--- the scene ---
     IF phUpload THEN
@@ -648,6 +693,9 @@ SUB phDraw STATIC
             _glBindTexture _GL_TEXTURE_BUFFER, tbo(i)
             _glTexBuffer _GL_TEXTURE_BUFFER, _GL_RGBA32F, buf(i)
         NEXT
+        IF ph.hardware THEN
+            phmScene _OFFSET(phSorted()), ph.things, phMovers, _OFFSET(phWhich()), phCorners, phInfluences, _OFFSET(phMat()), _MAX(phMats, 1)
+        END IF
         phUpload = 0
     END IF
     moving = 0
@@ -726,7 +774,7 @@ SUB phDraw STATIC
 
     '--- the scene, by rays ---
     before = now: now = 1 - now
-    phProgram = pTrace: _glUseProgram pTrace
+    phProgram = pTrace: IF ph.hardware THEN phProgram = PH_METAL ELSE _glUseProgram pTrace
     phTo tw, th, tAccum(now)
     _glFramebufferTexture2D _GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT1, _GL_TEXTURE_2D, tGuide(now), 0
     _glFramebufferTexture2D _GL_FRAMEBUFFER, _GL_COLOR_ATTACHMENT2, _GL_TEXTURE_2D, tAlbedo(now), 0
@@ -764,14 +812,34 @@ SUB phDraw STATIC
     ph1i "cameraStill", -still
     ph1i "lampCount", phLamps
     IF phLamps THEN
-        _glUniform4fv _glGetUniformLocation(pTrace, "lamps"), phLamps, _OFFSET(phLamp())
-        _glUniform4fv _glGetUniformLocation(pTrace, "lampColors"), phLamps, _OFFSET(phLampLight())
+        IF ph.hardware THEN
+            phmSetMany "lamps" + CHR$(0), _OFFSET(phLamp()), phLamps
+            phmSetMany "lampColors" + CHR$(0), _OFFSET(phLampLight()), phLamps
+        ELSE
+            _glUniform4fv _glGetUniformLocation(pTrace, "lamps"), phLamps, _OFFSET(phLamp())
+            _glUniform4fv _glGetUniformLocation(pTrace, "lampColors"), phLamps, _OFFSET(phLampLight())
+        END IF
     END IF
     a = _CLAMP(1 - ph.season, 0, 1): b = _CLAMP(1 - ABS(ph.season - 2), 0, 1): c = _CLAMP(ph.season - 2, 0, 1)
     ph4f "season", a, b, c, -(a + b + c > 0)
     a = phStep(0, .06, ph.snowLying): b = phMix(phLow + (phHigh - phLow) * .8, phLow - 3, ph.snowLying)
     ph4f "snowCover", a, b, wet * (1 - a), 0
-    phFill
+    IF ph.hardware THEN
+        phCopy tTrans, _GL_TEXTURE_2D, tShare(0), _GL_TEXTURE_RECTANGLE, 256, 64
+        phCopy tView, _GL_TEXTURE_2D, tShare(1), _GL_TEXTURE_RECTANGLE, 256, 128
+        phCopy tProbe, _GL_TEXTURE_2D, tShare(2), _GL_TEXTURE_RECTANGLE, 3, 1
+        phCopy tShadow, _GL_TEXTURE_2D, tShare(3), _GL_TEXTURE_RECTANGLE, 256, 256
+        phCopy tSky, _GL_TEXTURE_2D, tShare(4), _GL_TEXTURE_RECTANGLE, 128, 64
+        _glFlush 'Metal has to see it
+        IF phmTrace&(now, tw, th) = 0 THEN phError$ = phmError$: EXIT SUB
+        i = 5 + now * 3
+        phCopy tShare(i), _GL_TEXTURE_RECTANGLE, tAccum(now), _GL_TEXTURE_2D, tw, th
+        phCopy tShare(i + 1), _GL_TEXTURE_RECTANGLE, tGuide(now), _GL_TEXTURE_2D, tw, th
+        phCopy tShare(i + 2), _GL_TEXTURE_RECTANGLE, tAlbedo(now), _GL_TEXTURE_2D, tw, th
+        _glBindFramebuffer _GL_FRAMEBUFFER, fbo
+    ELSE
+        phFill
+    END IF
 
     '--- the clouds in the view, at half the size ---
     IF ph.clouds THEN

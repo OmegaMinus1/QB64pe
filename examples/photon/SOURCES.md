@@ -30,11 +30,11 @@ These are new, but follow how TorquePhoton does it or use its numbers.
 | `filter.glsl` | `RT/rtPathTraceFilterC.hlsl` |
 | Dual quaternions in `models.h` | `ts/tsDualQuat.h` |
 
-TorquePhoton traces rays with the graphics card's ray tracing hardware through Vulkan. OpenGL has no access to that, so the search tree in `phBuild` and the way rays walk through it in `trace.glsl` were written for this library.
+TorquePhoton traces rays with the graphics card's ray tracing hardware through Vulkan. OpenGL has no access to that, so the search tree in `phBuild` and the way rays walk through it in `trace.glsl` were written for this library. So was `metaltrace.h`, which uses the hardware of Macs through Metal. Its shaders are the ones of this folder: `trace.glsl` is translated when the program starts, and the one for bending characters is `skin.glsl` rewritten.
 
 ## Written for this library
 
-`photon.bi`, `photon.bm`, `models.bi`, `models.bm`, the rest of `models.h`, the examples and `make_walker.py` with the `walker.glb` it makes, and in `shaders/`: `fill`, `refit`, `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
+`photon.bi`, `photon.bm`, `models.bi`, `models.bm`, the rest of `models.h`, `metaltrace.h`, the examples and `make_walker.py` with the `walker.glb` it makes, and in `shaders/`: `fill`, `refit`, `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
 
 Models are read with Assimp, which is not part of this folder and has [its own license](../../licenses/license_assimp.txt).
 

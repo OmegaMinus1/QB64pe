@@ -3,7 +3,9 @@
 OPTION _EXPLICIT
 '$INCLUDE:'models.bi'
 DIM AS LONG model, walker, dancer, guest, k, clip, before, walkClip, danceClip, stopped, own
-DIM AS DOUBLE last, now
+DIM AS DOUBLE last, now, counted
+DIM SHARED drawn AS LONG
+DIM perSecond AS LONG
 DIM AS SINGLE dt, clock, since, size, a, way
 DIM file AS STRING
 
@@ -50,6 +52,8 @@ DO
         CASE ASC("m"), ASC("M"): IF ph.mode = PH_RT THEN ph.mode = PH_PT ELSE ph.mode = PH_RT
         CASE ASC("b"), ASC("B"): ph.dualQuat = NOT ph.dualQuat
         CASE ASC("c"), ASC("C"): ph.compute = NOT ph.compute
+        CASE ASC("h"), ASC("H"): ph.hardware = NOT ph.hardware
+        CASE ASC("f"), ASC("F"): IF ph.fps = 60 THEN ph.fps = 200 ELSE ph.fps = 60
         CASE ASC("t"), ASC("T"): ph.hour = (ph.hour + .5) - 24 * INT((ph.hour + .5) / 24)
         CASE ASC("p"), ASC("P"): phSavePicture "photon.png"
     END SELECT
@@ -57,6 +61,7 @@ DO
     now = TIMER(.001): dt = now - last: last = now
     IF dt < 0 OR dt > .2 THEN dt = .02
     IF stopped THEN dt = 0
+    IF now < counted OR now >= counted + 1 THEN counted = now: perSecond = drawn: drawn = 0
     clock = clock + dt: since = since + dt
 
     'one goes round in a circle while its clip walks or runs
@@ -80,6 +85,9 @@ DO
     IF ph.compute THEN PRINT "graphics card"; ELSE PRINT "processor";
     IF ph.dualQuat THEN PRINT ", dual quaternions" ELSE PRINT ", matrices"
     PRINT "1 to"; phClips&(model); ": clip  Space: stop  M: ray or path tracing  T: half an hour on  P: save a picture"
+    PRINT perSecond; "pictures a second, rays traced by ";
+    IF ph.hardware THEN PRINT "ray tracing hardware" ELSE PRINT "a shader"
+    PRINT "F: 60 or as many as possible  H: ray tracing hardware, on Macs with an M3 or later"
     PRINT "C: graphics card or processor  B: how joints bend  W A S D, Q E and the arrows: move"
     _DISPLAY
 LOOP WHILE phRunning
@@ -94,6 +102,7 @@ END FUNCTION
 
 SUB _GL
     phDraw
+    drawn = drawn + 1
 END SUB
 
 '$INCLUDE:'models.bm'

@@ -29,6 +29,19 @@ $EMBED:'./shaders/trace.glsl','phStrace'
 $EMBED:'./shaders/filter.glsl','phSfilter'
 $EMBED:'./shaders/final.glsl','phSfinal'
 
+DECLARE LIBRARY "./metaltrace"
+    FUNCTION phmStart& (glsl AS STRING)
+    FUNCTION phmError$
+    FUNCTION phmShare& (BYVAL place AS LONG, BYVAL w AS LONG, BYVAL h AS LONG, BYVAL whole AS LONG)
+    SUB phmScene (BYVAL things AS _OFFSET, BYVAL count AS LONG, BYVAL movers AS LONG, BYVAL which AS _OFFSET, BYVAL corners AS LONG, BYVAL influences AS LONG, BYVAL mats AS _OFFSET, BYVAL matCount AS LONG)
+    SUB phmActor (BYVAL thing AS LONG, BYVAL things AS LONG, BYVAL corner AS LONG, BYVAL corners AS LONG, BYVAL cornersAt AS _OFFSET, BYVAL influence AS LONG, BYVAL influences AS LONG, BYVAL influencesAt AS _OFFSET, BYVAL bone AS LONG)
+    SUB phmMove (BYVAL bones AS _OFFSET, BYVAL count AS LONG, BYVAL dual AS LONG, BYVAL passes AS LONG)
+    SUB phmSet (n AS STRING, BYVAL x AS SINGLE, BYVAL y AS SINGLE, BYVAL z AS SINGLE, BYVAL w AS SINGLE)
+    SUB phmSetMany (n AS STRING, BYVAL from AS _OFFSET, BYVAL count AS LONG)
+    FUNCTION phmTrace& (BYVAL now AS LONG, BYVAL w AS LONG, BYVAL h AS LONG)
+    FUNCTION phmTime#
+END DECLARE
+
 CONST PH_SKY = 0 'ph.mode: only the sky and the weather
 CONST PH_RT = 1 'ray tracing
 CONST PH_PT = 2 'path tracing
@@ -61,9 +74,11 @@ TYPE phSettings
     air AS SINGLE 'how much air is in front of far things, 1 as it is
     exposure AS SINGLE '1 is right for most pictures
     scale AS SINGLE 'the size of the traced picture, 0.25 to 1. Smaller is faster
+    fps AS LONG 'the most pictures a second. Above the screen's rate they come as fast as they can
     samples AS LONG 'rays for each pixel and frame
     bounces AS LONG 'how often light bounces with path tracing
     denoise AS LONG 'on or off
+    hardware AS LONG 'trace with the graphics card's ray tracing hardware, on a Mac which has it (M3 and later)
     compute AS LONG 'move characters on the graphics card, if it has compute shaders
     dualQuat AS LONG 'bend them with dual quaternions: elbows and wrists keep their thickness
     'these are for reading only
@@ -78,7 +93,7 @@ DIM SHARED phError$ 'not empty if something went wrong
 ph.mode = PH_RT: ph.z = 1.7: ph.fov = 55: ph.hour = 10: ph.latitude = 40: ph.season = 1
 ph.weatherTime = 20: ph.snowTime = 60: ph.lightning = -1
 ph.clouds = -1: ph.cloudCover = .45: ph.cloudKind = .6: ph.wind = 8: ph.windYaw = 70: ph.haze = 1: ph.air = 1
-ph.exposure = 1: ph.scale = 1: ph.samples = 1: ph.bounces = 6: ph.denoise = -1: ph.compute = -1
+ph.exposure = 1: ph.scale = 1: ph.fps = 60: ph.samples = 1: ph.bounces = 6: ph.denoise = -1: ph.hardware = -1: ph.compute = -1
 
 '--- From here on it's the library's own ---
 TYPE phActorType 'a character, see models.bm
@@ -113,5 +128,6 @@ DIM SHARED AS LONG phActing 'how many characters the drawn scene has
 DIM SHARED AS LONG phActors, phCorners, phInfluences, phBones, phMovers, phLevels, phThings, phNodes, phMats, phLamps, phGroundMat, phUpload, phSceneSerial, phGrab, phGrabW, phGrabH
 DIM SHARED AS SINGLE phLow, phHigh
 REDIM SHARED phGrabbed(0) AS _UNSIGNED LONG
+CONST PH_METAL = &HFFFFFFFF~& 'phProgram while Metal traces
 DIM SHARED AS _UNSIGNED LONG phProgram
 phGroundMat = -1
