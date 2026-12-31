@@ -129,13 +129,30 @@ FUNCTION phSnowAt (x AS SINGLE, y AS SINGLE)
     IF phLandOn THEN phSnowAt = phLandData((PHL_COVER + _CLAMP(CLNG(y) + PHL_C \ 2, 0, PHL_C - 1) * PHL_C + _CLAMP(CLNG(x) + PHL_C \ 2, 0, PHL_C - 1)) * 4)
 END FUNCTION
 
+'The height one stands on: the ground with its snow just as it's drawn, also far away from the near grid.
+FUNCTION phFloor (x AS SINGLE, y AS SINGLE)
+    DIM AS SINGLE u, v, a, b, c, d
+    DIM AS LONG k, n
+    IF phLandOn = 0 THEN EXIT FUNCTION
+    k = phLandCell&(x, y, u, v, n)
+    a = phLandData(k * 4): b = phLandData(k * 4 + 4): c = phLandData((k + n) * 4): d = phLandData((k + n) * 4 + 4)
+    IF u + v < 1 THEN phFloor = a + (b - a) * u + (c - a) * v ELSE phFloor = d + (c - d) * (1 - u) + (b - d) * (1 - v)
+END FUNCTION
+
 'The level of water at a place, or -1000 if there is none.
 FUNCTION phWaterAt (x AS SINGLE, y AS SINGLE)
-    DIM AS LONG at
+    DIM AS SINGLE u, v
+    DIM AS LONG k, n
     phWaterAt = -1000
     IF phLandOn = 0 THEN EXIT FUNCTION
-    at = _CLAMP(CLNG(y / PHL_CELL) + PHL_N \ 2, 0, PHL_N - 1) * PHL_N + _CLAMP(CLNG(x / PHL_CELL) + PHL_N \ 2, 0, PHL_N - 1)
-    IF phLandData(at * 4 + 1) > phLandH(at) THEN phWaterAt = phLandData(at * 4 + 1)
+    k = phLandCell&(x, y, u, v, n)
+    IF u >= .5 THEN k = k + 1
+    IF v >= .5 THEN k = k + n
+    IF n = PHL_N THEN
+        IF phLandData(k * 4 + 1) > phLandH(k) THEN phWaterAt = phLandData(k * 4 + 1)
+    ELSEIF phLandData(k * 4 + 1) > phFloor(x, y) THEN
+        phWaterAt = phLandData(k * 4 + 1)
+    END IF
 END FUNCTION
 
 'How steep the ground is, in degrees.
@@ -179,6 +196,20 @@ FUNCTION phPick2 (a AS SINGLE, b AS SINGLE, gap AS SINGLE) 'how far between the 
 END FUNCTION
 
 '--- the library's own part of it ---
+
+'The first corner of the cell at a place, in the near grid or outside of it in the far one, which has n corners a side.
+'u and v: where in the cell.
+FUNCTION phLandCell& (x AS SINGLE, y AS SINGLE, u AS SINGLE, v AS SINGLE, n AS LONG)
+    DIM AS LONG i, j
+    IF ABS(x) < 255.5 AND ABS(y) < 255.5 THEN
+        n = PHL_N: u = x / PHL_CELL + n / 2: v = y / PHL_CELL + n / 2
+    ELSE
+        n = PHL_F: u = x / PHL_FARCELL + n / 2: v = y / PHL_FARCELL + n / 2
+    END IF
+    u = _CLAMP(u, 0, n - 1.001): v = _CLAMP(v, 0, n - 1.001)
+    i = INT(u): j = INT(v): u = u - i: v = v - j
+    phLandCell& = j * n + i - PHL_FAR * (n = PHL_F)
+END FUNCTION
 
 FUNCTION phLandRead (from() AS SINGLE, x AS SINGLE, y AS SINGLE)
     DIM AS SINGLE u, v

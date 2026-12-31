@@ -31,7 +31,7 @@ These are new, but follow how TorquePhoton does it or use its numbers.
 | Dual quaternions in `models.h` | `ts/tsDualQuat.h` |
 | Hills, plateaus, lakes, roads, rivers and paint in `terrain.bm`, and the ground's colors in `land.glsl` | BASV's World Builder: `SCULPT.BI`, `TERRAIN.BI`, `PAINT.BI`, `WORLDSCENE.BI` |
 | The seasons, snow, wetness and puddles in `terrain.bm` and `land.glsl` | World Builder's `SEASON.BI` and `WET.BI`, TorquePhoton's `weatherMaterial.hlsl`, `snowRoof.hlsl` and `snowCover.hlsl` |
-| How the editor `5_terrain.bas` works | World Builder's `SCULPT.BI`, `PAINT.BI`, `STAMP.BI` and `SCATTER.BI` |
+| How the editor `5_terrain.bas` works, and its worlds in `worlds.bm` | World Builder's `SCULPT.BI`, `PAINT.BI`, `STAMP.BI` and `SCATTER.BI` |
 
 All of BASV's World Builder was committed by Matthew A Motsinger, too.
 
@@ -39,7 +39,7 @@ TorquePhoton traces rays with the graphics card's ray tracing hardware through V
 
 ## Written for this library
 
-`photon.bi`, `photon.bm`, `terrain.bi` and the rest of `terrain.bm` (the noise, the grids, how snow, water and leaves gather and go), how rays walk over the ground in `land.glsl`, `models.bi`, `models.bm`, the rest of `models.h`, `metaltrace.h`, the examples and `make_walker.py` with the `walker.glb` it makes, and in `shaders/`: `fill`, `refit`, `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
+`photon.bi`, `photon.bm`, `terrain.bi` and the rest of `terrain.bm` (the noise, the grids, how snow, water and leaves gather and go), how rays walk over the ground in `land.glsl`, `models.bi`, `models.bm`, the rest of `models.h`, `metaltrace.h`, the examples (with how one walks, swims and flies in `6_walk.bas`) and `make_walker.py` with the `walker.glb` it makes, and in `shaders/`: `fill`, `refit`, `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
 
 Models are read with Assimp, which is not part of this folder and has [its own license](../../licenses/license_assimp.txt).
 

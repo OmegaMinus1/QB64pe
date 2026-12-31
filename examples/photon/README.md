@@ -13,8 +13,9 @@ The sky, the clouds, the weather and the way characters bend come from Matthew A
 | [3_rays.bas](3_rays.bas) | Glass, metal and lamps | Space: ray or path tracing, `T`: time, `F`: denoiser, `1` `2`: full or half size, `P`: save a picture |
 | [4_character.bas](4_character.bas) | Characters which walk, run, wave and dance, moved by compute shaders | `1` to `5`: clip, Space: stop, `M`: ray or path tracing, `C`: graphics card or processor, `B`: matrices or dual quaternions, `H`: ray tracing hardware, `F`: 60 or as many pictures as possible, `T`: time, `P`: save a picture |
 | [5_terrain.bas](5_terrain.bas) | An editor for landscapes, and the seasons going over them | The mouse, `G`: walk, Space: ray or path tracing, Ctrl+Z, Ctrl+Y: undo, redo, F1: hide the controls, F5, F9: save, open, `P`: save a picture |
+| [6_walk.bas](6_walk.bas) | A saved landscape from inside: walk, jump, swim, slide over frozen lakes, or fly | The mouse looks around, Tab: free the mouse, Space: jump or fly up, `F`: fly or walk, mouse wheel: how fast to fly, right button: look closer, `1` to `4`: season, `R`: rain or snow, `T`: half an hour on, `M`: ray or path tracing, F9: open another world, F1: hide the text, `P`: save a picture |
 
-Start `4_character` with the name of a model to see that instead, for example `4_character soldier.glb`, and `5_terrain` with the name of a saved world.
+Start `4_character` with the name of a model to see that instead, for example `4_character soldier.glb`, and `5_terrain` or `6_walk` with the name of a saved world. Without a name, `6_walk` asks which world to open; cancel that to see the valley which `5_terrain` starts with.
 
 In all of them, the arrow keys look around, `W` `A` `S` `D` move, `Q` and `E` go down and up, Shift is faster and ESC quits.
 
@@ -64,6 +65,8 @@ Lengths are metres. x is east, y is north and z is up. Colors and roughness go f
 | `phLampBall x, y, z, radius, r, g, b` | A ball which lights the scene, up to 16 |
 | `phBuild` | Shows the scene. Nothing changes before this |
 | `phClear` | Removes everything, to make a new scene |
+
+`phTouch&(x, y, z, r, nx, ny, nz, deep)` tells if something of the scene is within `r` of a place. Then `nx`, `ny`, `nz` points away from it, and `deep` is how far to go that way until it's only touched. This keeps a camera or a player out of walls, as [6_walk.bas](6_walk.bas) does with three balls, one above the other. Characters and leaves are not in the way.
 
 ## Models and characters
 
@@ -131,11 +134,14 @@ phBuild
 | `phPaintGrown s` | Quicker, for paint which got one more point |
 | `phRemoveShape s` | Takes it away. The ones after it move down by one |
 | `phHeight(x, y)`, `phWaterAt(x, y)`, `phSnowAt(x, y)` | The ground's height without snow, the water's (-1000: none), and how much snow lies there, 0 to 1 and a little more in drifts |
+| `phFloor(x, y)` | The height to stand on: the ground with its snow as it's drawn, also outside of the square which can be changed |
 | `phSteep(x, y)`, `phBareAt(x, y)` | How steep it is in degrees, and how much of it is a road or paint on which nothing grows |
 | `phPick&(x, y, z, dx, dy, dz, before)` | Where a ray from x, y, z meets the ground, which goes into x, y, z. With `before` it's the ground without that shape and later ones, for dragging; -1 for all |
 | `phLandWait seconds` | Lets the weather go on for that long at once |
 
 After changing `land.height`, `land.size` (metres from hill to hill), `land.seed`, `land.seaOn` or `land.sea` (its level) call `phTerrain`.
+
+[worlds.bi](worlds.bi) and [worlds.bm](worlds.bm) have what `5_terrain.bas` and `6_walk.bas` share: the trees, rocks and houses, and worlds as text. A program which includes them can open a saved world with `makeKits` and then `worldFrom _READFILE$("my.world")`.
 
 ### What the weather leaves behind
 
@@ -167,7 +173,7 @@ Change these at any time. [photon.bi](photon.bi) has all of them, with what they
 | `ph.fps` | The most pictures a second, up to 200. Starts with 60. Above your screen's rate they no longer wait for the screen, so the picture may tear |
 | `ph.hardware` | Trace with the ray tracing hardware. Stays 0 where there is none, or where it can't be used |
 
-`ph.gathered`, `ph.sunHeight`, `ph.flash` and `ph.things` are for reading. `phFly speed` moves the camera with the keys, `phSavePicture "file.png"` saves the picture, and `phError$` says what went wrong.
+`ph.gathered`, `ph.sunHeight`, `ph.flash` and `ph.things` are for reading. `phRunning` waits for the next picture, so a loop with it goes round once for each. `phFly speed` moves the camera with the keys, `phSavePicture "file.png"` saves the picture, and `phError$` says what went wrong.
 
 ## Ray tracing or path tracing?
 

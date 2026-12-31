@@ -516,15 +516,73 @@ SUB phFly (speed AS SINGLE)
     IF _KEYDOWN(20480) THEN ph.pitch = _MAX(ph.pitch - t * 50, -89)
 END SUB
 
+'Is something of the scene within r of a place? Then nx, ny, nz points away from the nearest, and deep is how far to go
+'that way until it's only touched. So something round can't go through walls. Characters and leaves are not in the way.
+FUNCTION phTouch& (x AS SINGLE, y AS SINGLE, z AS SINGLE, r AS SINGLE, nx AS SINGLE, ny AS SINGLE, nz AS SINGLE, deep AS SINGLE)
+    DIM AS LONG i, k, sp, waiting(127)
+    DIM AS SINGLE near, px, py, pz, bx, by, bz, cx, cy, cz, ex, ey, ez, bb, bc, cc, pb, pc, u, v, w, d, qx, qy, qz
+    IF phNodes = 0 THEN EXIT FUNCTION
+    $CHECKING:OFF
+    near = r: sp = 1
+    DO WHILE sp
+        sp = sp - 1: k = waiting(sp)
+        IF x + r < phNode(k).lx OR x - r > phNode(k).hx THEN _CONTINUE
+        IF y + r < phNode(k).ly OR y - r > phNode(k).hy THEN _CONTINUE
+        IF z + r < phNode(k).lz OR z - r > phNode(k).hz THEN _CONTINUE
+        i = phNode(k).first
+        IF phNode(k).count = 0 THEN
+            IF sp < 126 THEN waiting(sp) = i: waiting(sp + 1) = i + 1: sp = sp + 2
+            _CONTINUE
+        END IF
+        FOR i = i TO i + phNode(k).count - 1
+            IF phSorted(i).kind >= 4 THEN _CONTINUE
+            px = x - phSorted(i).ax: py = y - phSorted(i).ay: pz = z - phSorted(i).az
+            IF CLNG(phSorted(i).kind) AND 1 THEN
+                IF phMat(phSorted(i).mat).leafy > .5 THEN _CONTINUE
+                d = SQR(px * px + py * py + pz * pz)
+                IF d - phSorted(i).bx >= near THEN _CONTINUE
+                near = d - phSorted(i).bx
+                IF d > 1E-5 THEN nx = px / d: ny = py / d: nz = pz / d ELSE nx = 0: ny = 0: nz = 1
+            ELSE
+                bx = phSorted(i).bx: by = phSorted(i).by: bz = phSorted(i).bz: cx = phSorted(i).cx: cy = phSorted(i).cy: cz = phSorted(i).cz
+                bb = bx * bx + by * by + bz * bz: bc = bx * cx + by * cy + bz * cz: cc = cx * cx + cy * cy + cz * cz
+                pb = px * bx + py * by + pz * bz: pc = px * cx + py * cy + pz * cz
+                d = bb * cc - bc * bc: IF d < 1E-12 THEN _CONTINUE
+                u = (cc * pb - bc * pc) / d: v = (bb * pc - bc * pb) / d
+                IF u < 0 OR v < 0 OR u + v > 1 THEN 'nearest is one of its edges
+                    ex = _CLAMP(pb / bb, 0, 1): ey = _CLAMP(pc / cc, 0, 1): ez = _CLAMP((pc - pb - bc + bb) / (bb + cc - 2 * bc), 0, 1)
+                    'how far each of the three is, without what they have in common
+                    d = ex * ex * bb - 2 * ex * pb: u = ex: v = 0
+                    w = ey * ey * cc - 2 * ey * pc: IF w < d THEN d = w: u = 0: v = ey
+                    qx = 1 - ez: w = qx * qx * bb + ez * ez * cc + 2 * qx * ez * bc - 2 * (qx * pb + ez * pc): IF w < d THEN u = qx: v = ez
+                END IF
+                qx = px - u * bx - v * cx: qy = py - u * by - v * cy: qz = pz - u * bz - v * cz
+                d = SQR(qx * qx + qy * qy + qz * qz)
+                IF d >= near THEN _CONTINUE
+                near = d
+                IF d < 1E-5 THEN qx = by * cz - bz * cy: qy = bz * cx - bx * cz: qz = bx * cy - by * cx: d = SQR(qx * qx + qy * qy + qz * qz)
+                nx = qx / d: ny = qy / d: nz = qz / d
+            END IF
+        NEXT
+    LOOP
+    deep = r - near
+    phTouch& = deep > 0
+    $CHECKING:ON
+END FUNCTION
+
 FUNCTION phKey (k AS STRING)
     phKey = _KEYDOWN(ASC(k)) OR _KEYDOWN(ASC(UCASE$(k)))
 END FUNCTION
 
 'For the main loop: is false after ESC, closing the window, or an error (which it shows).
 FUNCTION phRunning
-    STATIC fps AS LONG
+    STATIC AS LONG fps, seen
+    DIM t AS DOUBLE
     IF ph.fps <> fps THEN fps = _CLAMP(ph.fps, 1, 200): ph.fps = fps: _FPS fps
-    _LIMIT fps
+    'once for each picture, so what moves gets on evenly. Without pictures, as in a minimized window, ten times a second
+    t = TIMER(.001)
+    DO WHILE phPictures = seen AND ABS(TIMER(.001) - t) < .1: _DELAY .0005: LOOP
+    seen = phPictures
     phRunning = -1
     IF LEN(phError$) THEN _MESSAGEBOX "Photon", phError$, "error": phRunning = 0
     IF _KEYDOWN(27) OR _EXIT THEN phRunning = 0
@@ -1184,6 +1242,7 @@ SUB phDraw STATIC
     of(0) = fx: of(1) = fy: of(2) = fz
     orr(0) = rx: orr(1) = ry: orr(3) = halfW
     ou(0) = ux: ou(1) = uy: ou(2) = uz: ou(3) = halfH
+    phPictures = phPictures + 1
     EXIT SUB
 
     clouds: 'what most programs read: the camera, the light and the clouds

@@ -140,6 +140,7 @@ REDIM SHARED phLo(0, 2) AS SINGLE, phHi(0, 2) AS SINGLE, phMid(0, 2) AS SINGLE, 
 DIM SHARED phStack(191) AS LONG
 DIM SHARED phMat(255) AS phMaterialType, phLamp(63) AS SINGLE, phLampLight(63) AS SINGLE
 DIM SHARED AS LONG phActing 'how many characters the drawn scene has
+DIM SHARED AS LONG phPictures 'how many were drawn
 DIM SHARED AS LONG phActors, phCorners, phInfluences, phBones, phMovers, phLevels, phThings, phNodes, phMats, phLamps, phGroundMat, phUpload, phSceneSerial, phGrab, phGrabW, phGrabH
 DIM SHARED AS SINGLE phLow, phHigh
 REDIM SHARED phGrabbed(0) AS _UNSIGNED LONG

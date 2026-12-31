@@ -1,0 +1,21 @@
+'The worlds which 5_terrain.bas makes and saves and 6_walk.bas opens: a landscape, and what stands on it. Include this in
+'place of terrain.bi, and worlds.bm in place of terrain.bm.
+'
+'A world is a text of lines, which begin with
+'  terrain  the hills' height, from hill to hill, which hills, sea or not, its level
+'  grow     how many leafy trees, firs and rocks grow by themselves for each 100 x 100 metres
+'  shape    its kind, x, y, r and h, and then x and y of each point. See phShapeType in terrain.bi
+'  put      what, x, y, how it's turned, its size
+'
+'Copyright (c) 2026 Matthew A Motsinger. MIT License, see SOURCES.md.
+$INCLUDEONCE
+'$INCLUDE:'terrain.bi'
+
+CONST BROADLEAF = 0, FIR = 1, STONE = 2, HOUSE = 3, LANTERN = 4, CAMPFIRE = 5 'what can stand on the ground
+TYPE plantType
+    what AS LONG: x AS SINGLE: y AS SINGLE: turned AS SINGLE: size AS SINGLE
+END TYPE
+REDIM SHARED plant(255) AS plantType 'what was put there by hand
+DIM SHARED AS LONG plants, kit(5, 3), plantsMoved 'plantsMoved: they have to be put again, by putPlants
+DIM SHARED AS SINGLE trees, firs, stones
+DIM SHARED plantsAt AS DOUBLE, plantsTook AS DOUBLE 'when they were put last, and how long that took
