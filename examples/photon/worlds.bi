@@ -8,10 +8,14 @@
 '  put      what, x, y, how it's turned, its size
 '  being    its kind, x, y, how it's turned, its size, its a, b and c, and x and y of each point of its way. See
 '           phBeingType in life.bi
+'  fence    its kind, closed or not, metres from post to post, a post's look, width, length and height, how much it's turned
+'           and varies by chance, how many rails, their look, how high the lowest and the highest are, their height and
+'           thickness, its seed, and x and y of each point. See phFenceType in fence.bi
 '
 'Copyright (c) 2026 Matthew A Motsinger. MIT License, see SOURCES.md.
 $INCLUDEONCE
 '$INCLUDE:'life.bi'
+'$INCLUDE:'fence.bi'
 
 CONST BROADLEAF = 0, FIR = 1, STONE = 2, HOUSE = 3, LANTERN = 4, CAMPFIRE = 5, WALL = 6 'what can stand on the ground
 TYPE plantType

@@ -1,0 +1,264 @@
+'Fences: include this at the very end, in place of terrain.bm. See fence.bi.
+'
+'Copyright (c) 2026 Matthew A Motsinger. MIT License, see SOURCES.md.
+$INCLUDEONCE
+
+'A new fence of this kind, without points yet. Its number.
+FUNCTION phAddFence& (kind AS LONG)
+    IF phFences > UBOUND(phFence) THEN
+        REDIM _PRESERVE phFence(phFences * 2) AS phFenceType
+        REDIM _PRESERVE phFenceX((phFences * 2 + 1) * PH_FENCE_POINTS) AS SINGLE, phFenceY((phFences * 2 + 1) * PH_FENCE_POINTS) AS SINGLE
+    END IF
+    phFence(phFences).points = 0: phFence(phFences).closed = 0: phFence(phFences).seed = phFences + 1
+    phFenceKind phFences, kind
+    phAddFence& = phFences
+    phFences = phFences + 1
+END FUNCTION
+
+'Gives fence f all the numbers a kind starts with. Its points stay.
+SUB phFenceKind (f AS LONG, kind AS LONG)
+    phFence(f).kind = kind: phFence(f).turns = 0: phFence(f).varies = 0: phFence(f).rails = 0
+    phFenceRail f, PH_BEAM
+    SELECT CASE kind
+        CASE PH_CHAIN: phFence(f).every = 3: phFencePost f, PH_IRON: phFenceRail f, PH_MESH
+        CASE PH_WALL: phFence(f).every = 4: phFencePost f, PH_PIER: phFenceRail f, PH_MASONRY
+        CASE PH_HEDGE: phFence(f).every = 1.1: phFencePost f, PH_BUSH: phFence(f).turns = 180: phFence(f).varies = .12: phFence(f).rails = 0
+        CASE PH_TREES: phFence(f).every = 8: phFencePost f, PH_LEAFTREE: phFence(f).turns = 180: phFence(f).varies = .2: phFence(f).rails = 0
+        CASE ELSE: phFence(f).kind = PH_WOODEN: phFence(f).every = 2.5: phFencePost f, PH_POST
+    END SELECT
+END SUB
+
+'Gives fence f posts of another look, as big as suits them. Your own come as big as they were made.
+SUB phFencePost (f AS LONG, shows AS LONG)
+    DIM AS SINGLE ex, ey, ez, lz
+    IF phFenceSize&(shows, ex, ey, ez, lz) = 0 THEN ex = 1: ey = 1: ez = 1
+    SELECT CASE shows
+        CASE PH_POST: ex = .14: ey = .14: ez = 1.2
+        CASE PH_IRON: ex = .07: ey = .07: ez = 1.8
+        CASE PH_PIER: ex = .6: ey = .6: ez = 1.6
+        CASE PH_BUSH: ex = 1.3: ey = 1.7: ez = 1.7
+    END SELECT
+    phFence(f).post = shows: phFence(f).across = ex: phFence(f).along = ey: phFence(f).tall = ez
+END SUB
+
+'And rails: two beams, or one mesh or wall from the ground up.
+SUB phFenceRail (f AS LONG, shows AS LONG)
+    phFence(f).rail = shows: phFence(f).rails = 1
+    SELECT CASE shows
+        CASE PH_MESH: phFence(f).railTall = 1.7: phFence(f).railThick = .05: phFence(f).high = .9
+        CASE PH_MASONRY: phFence(f).railTall = 1.4: phFence(f).railThick = .42: phFence(f).high = .7
+        CASE ELSE: phFence(f).railTall = .12: phFence(f).railThick = .05: phFence(f).high = 1: phFence(f).rails = 2
+    END SELECT
+    phFence(f).low = phFence(f).high: IF phFence(f).rails > 1 THEN phFence(f).low = .45
+END SUB
+
+SUB phAddFencePoint (f AS LONG, x AS SINGLE, y AS SINGLE)
+    DIM k AS LONG
+    IF phFence(f).points >= PH_FENCE_POINTS THEN EXIT SUB
+    k = f * PH_FENCE_POINTS + phFence(f).points
+    phFenceX(k) = x: phFenceY(k) = y
+    phFence(f).points = phFence(f).points + 1
+END SUB
+
+SUB phDropFencePoint (f AS LONG)
+    phFence(f).points = _MAX(phFence(f).points - 1, 0)
+END SUB
+
+'Takes fence f away. Those after it move down by one.
+SUB phRemoveFence (f AS LONG)
+    DIM AS LONG i
+    FOR i = f TO phFences - 2: phFence(i) = phFence(i + 1): NEXT
+    FOR i = f * PH_FENCE_POINTS TO (phFences - 1) * PH_FENCE_POINTS - 1
+        phFenceX(i) = phFenceX(i + PH_FENCE_POINTS): phFenceY(i) = phFenceY(i + PH_FENCE_POINTS)
+    NEXT
+    phFences = phFences - 1
+END SUB
+
+'From one point of fence f to the next: how many times, and from where to where the k-th goes.
+FUNCTION phFenceStretches& (f AS LONG)
+    phFenceStretches& = _MAX(phFence(f).points - 1, 0)
+    IF phFence(f).closed <> 0 AND phFence(f).points > 2 THEN phFenceStretches& = phFence(f).points
+END FUNCTION
+SUB phFenceStretch (f AS LONG, k AS LONG, x1 AS SINGLE, y1 AS SINGLE, x2 AS SINGLE, y2 AS SINGLE)
+    DIM AS LONG a, b
+    a = f * PH_FENCE_POINTS + k: b = a + 1: IF k = phFence(f).points - 1 THEN b = f * PH_FENCE_POINTS
+    x1 = phFenceX(a): y1 = phFenceY(a): x2 = phFenceX(b): y2 = phFenceY(b)
+END SUB
+
+'How far it is from x, y to the nearest fence, on the ground. 1E9 if there is none.
+FUNCTION phFenceAway (x AS SINGLE, y AS SINGLE)
+    DIM AS LONG f, k
+    DIM AS SINGLE x1, y1, x2, y2, u, l, best
+    best = 1E18
+    FOR f = 0 TO phFences - 1
+        FOR k = 0 TO phFenceStretches&(f) - 1
+            phFenceStretch f, k, x1, y1, x2, y2
+            x2 = x2 - x1: y2 = y2 - y1: l = x2 * x2 + y2 * y2
+            u = 0: IF l > 0 THEN u = _CLAMP(((x - x1) * x2 + (y - y1) * y2) / l, 0, 1)
+            best = _MIN(best, (x - x1 - u * x2) ^ 2 + (y - y1 - u * y2) ^ 2)
+        NEXT
+    NEXT
+    phFenceAway = SQR(best)
+END FUNCTION
+
+'=== What they look like ========================================================
+
+'Lets posts of this look (PH_LEAFTREE, or your own from 1 to 11) be your object. form 0 to 3: up to four of them, which take
+'turns. For PH_LEAFTREE they are the tree with all, many, few and no leaves.
+SUB phFenceModel (shows AS LONG, form AS LONG, object AS LONG)
+    phFenceLook(shows, form) = object + 1
+END SUB
+
+'Makes the posts and rails. Call it once, or again after phClear.
+SUB phFenceKits
+    DIM AS LONG o, i, wood, iron, stony, cap, green(1)
+    DIM AS SINGLE a, x, z
+    ERASE phFenceLook
+    wood = phMaterial&(.4, .3, .21, .9, 0): iron = phMaterial&(.55, .57, .6, .4, .8)
+    stony = phMaterial&(.55, .53, .49, .9, 0): cap = phMaterial&(.33, .31, .29, .85, 0)
+    green(0) = phMaterial&(.13, .28, .1, .85, 0): green(1) = phMaterial&(.17, .33, .12, .85, 0)
+    'all of them are about 1 wide, 1 long and 1 high, as phPutFences makes them as big as they must be
+    o = phObject&: phBox 0, 0, .47, 1, 1, .94, 0, wood 'with a point on top, for the rain to run off
+    FOR i = 0 TO 3
+        a = _D2R(i * 90 + 45): x = _D2R(i * 90 + 135)
+        phTriangle SIN(a) * .7071, COS(a) * .7071, .94, 0, 0, 1, SIN(x) * .7071, COS(x) * .7071, .94, wood
+    NEXT
+    phObjectEnd: phFenceModel PH_POST, 0, o
+    o = phObject&: phBox 0, 0, .49, .8, .8, .98, 0, iron: phBox 0, 0, .985, 1, 1, .03, 0, iron: phObjectEnd: phFenceModel PH_IRON, 0, o
+    o = phObject&: phBox 0, 0, .46, .86, .86, .92, 0, stony: phBox 0, 0, .96, 1, 1, .08, 0, cap: phObjectEnd: phFenceModel PH_PIER, 0, o
+    o = phObject&
+    FOR i = 0 TO 11
+        a = i * 2.4: z = .3 + .42 * (i / 11): x = .24: IF i MOD 4 = 0 THEN x = .05
+        phBall SIN(a) * x, COS(a) * x, z, .26 + .02 * (i MOD 3), green(i AND 1)
+    NEXT
+    phObjectEnd: phFenceModel PH_BUSH, 0, o
+
+    'rails go along y
+    o = phObject&: phBox 0, 0, .5, 1, 1, 1, 0, wood: phObjectEnd: phFenceModel PH_BEAM, 0, o
+    o = phObject&: phBox 0, 0, .44, .8, 1, .88, 0, stony: phBox 0, 0, .94, 1, 1, .12, 0, cap: phObjectEnd: phFenceModel PH_MASONRY, 0, o
+    o = phObject& 'wire between two tubes
+    phBox 0, 0, .985, 1, 1, .03, 0, iron: phBox 0, 0, .015, 1, 1, .03, 0, iron
+    FOR i = -5 TO 9
+        phWire i / 10 - .5, 1, iron: phWire i / 10 - .5, -1, iron
+    NEXT
+    phObjectEnd: phFenceModel PH_MESH, 0, o
+END SUB
+
+'A wire which goes up through the mesh from y on, and half as far to the side: to the right or to the left.
+SUB phWire (y AS SINGLE, side AS SINGLE, m AS LONG)
+    CONST THIN = .006
+    DIM AS SINGLE a, b, za, zb
+    a = y: za = 0: b = y + .5: zb = 1
+    IF a < -.5 THEN za = (-.5 - a) * 2: a = -.5
+    IF b > .5 THEN zb = 1 - (b - .5) * 2: b = .5
+    phTriangle 0, side * (a - THIN), za, 0, side * (b - THIN), zb, 0, side * (b + THIN), zb, m
+    phTriangle 0, side * (a - THIN), za, 0, side * (b + THIN), zb, 0, side * (a + THIN), za, m
+END SUB
+
+'0 to 1, always the same for the same numbers
+FUNCTION phFenceChance (seed AS LONG, n AS LONG, which AS LONG)
+    DIM a AS SINGLE
+    a = SIN(seed * 12.9898 + n * 78.233 + which * 37.719) * 4375.8547
+    phFenceChance = a - INT(a)
+END FUNCTION
+
+'=== Into the scene =============================================================
+
+'Puts all fences where the ground is now. Call it before phBuild, and after phPutNone if you call that.
+SUB phPutFences
+    CONST ROOTS = .3 'how far posts go into the ground, so no slope shows their ends
+    DIM AS LONG f, i, n, r, o, meets
+    DIM AS SINGLE x1, y1, x2, y2, l, dx, dy, ex, ey, ez, lz, v, w, h, lo, th, u
+    phFencePieces = 0
+    FOR f = 0 TO phFences - 1
+        phFenceLine f
+        n = phFencePosts: meets = phFence(f).closed <> 0 AND phFence(f).points > 2
+        IF phFenceSize&(phFence(f).post, ex, ey, ez, lz) THEN
+            FOR i = 0 TO n - 1 + meets 'the last one of a ring is the first one
+                v = 1 + phFence(f).varies * (phFenceChance(phFence(f).seed, i, 1) * 2 - 1)
+                w = phFence(f).turns * (phFenceChance(phFence(f).seed, i, 2) * 2 - 1)
+                h = (phFence(f).tall * v + ROOTS) / ez
+                o = phFenceForm&(phFence(f).post, phFence(f).seed, i)
+                phFencePiece o, phPostX(i), phPostY(i), phPostZ(i) - ROOTS - lz * h, phPostTurned(i) + w, phFence(f).across * v / ex, phFence(f).along * v / ey, h, 0
+            NEXT
+        END IF
+        IF phFence(f).rails > 0 AND phFenceSize&(phFence(f).rail, ex, ey, ez, lz) THEN
+            FOR i = 0 TO n - 2
+                x1 = phPostX(i): y1 = phPostY(i): x2 = phPostX(i + 1): y2 = phPostY(i + 1)
+                dx = x2 - x1: dy = y2 - y1: l = SQR(dx * dx + dy * dy): IF l < .01 THEN _CONTINUE
+                FOR r = 0 TO phFence(f).rails - 1
+                    u = phFence(f).high: IF phFence(f).rails > 1 THEN u = phFence(f).low + (phFence(f).high - phFence(f).low) * r / (phFence(f).rails - 1)
+                    th = phFence(f).railTall: lo = u - th / 2
+                    IF phFence(f).rail = PH_MASONRY AND lo < .2 THEN th = th + lo + .9: lo = -.9 'a wall leaves no gap where the ground dips
+                    h = th / ez
+                    phFencePiece phFenceForm&(phFence(f).rail, phFence(f).seed, i), (x1 + x2) / 2, (y1 + y2) / 2, (phPostZ(i) + phPostZ(i + 1)) / 2 + lo - lz * h, _R2D(_ATAN2(dx, dy)), phFence(f).railThick / ex, l / ey, h, (phPostZ(i + 1) - phPostZ(i)) / l
+                NEXT
+            NEXT
+        END IF
+    NEXT
+END SUB
+
+SUB phFencePiece (object AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, fx AS SINGLE, fy AS SINGLE, fz AS SINGLE, rise AS SINGLE)
+    IF phFencePieces >= PH_FENCE_PIECES THEN EXIT SUB
+    phPutStretched object, x, y, z, turned, fx, fy, fz, rise
+    phFencePieces = phFencePieces + 1
+END SUB
+
+'Where the posts of fence f go: phFencePosts of them, in phPostX and so on.
+SUB phFenceLine (f AS LONG)
+    DIM AS LONG k, i, n, m, stretches
+    DIM AS SINGLE x1, y1, x2, y2, l, dx, dy, ax, ay, u, wx, wy
+    IF UBOUND(phPostX) = 0 THEN REDIM AS SINGLE phPostX(PH_FENCE_PIECES), phPostY(PH_FENCE_PIECES), phPostZ(PH_FENCE_PIECES), phPostTurned(PH_FENCE_PIECES)
+    m = 0: stretches = phFenceStretches&(f)
+    IF stretches = 0 AND phFence(f).points = 1 THEN phPostAt 0, phFenceX(f * PH_FENCE_POINTS), phFenceY(f * PH_FENCE_POINTS), 0: m = 1
+    FOR k = (phFence(f).closed <> 0 AND phFence(f).points > 2) TO stretches - 1
+        i = k: IF k < 0 THEN i = stretches - 1 'the first post of a ring is a corner, too
+        phFenceStretch f, i, x1, y1, x2, y2
+        dx = x2 - x1: dy = y2 - y1: l = SQR(dx * dx + dy * dy): IF l < .01 THEN _CONTINUE
+        dx = dx / l: dy = dy / l: IF k < 0 THEN wx = dx: wy = dy: _CONTINUE
+        n = _CLAMP(-INT(.001 - l / _MAX(phFence(f).every, .2)), 1, PH_FENCE_PIECES)
+        IF m + n >= PH_FENCE_PIECES THEN EXIT FOR
+        FOR i = 0 TO n - 1
+            ax = dx: ay = dy
+            IF i = 0 AND (dx + wx) ^ 2 + (dy + wy) ^ 2 > .01 THEN ax = dx + wx: ay = dy + wy 'at a corner it looks halfway between the two
+            u = i * l / n
+            phPostAt m, x1 + dx * u, y1 + dy * u, _R2D(_ATAN2(ax, ay)): m = m + 1
+        NEXT
+        wx = dx: wy = dy
+        IF k = stretches - 1 THEN phPostAt m, x2, y2, _R2D(_ATAN2(dx, dy)): m = m + 1
+    NEXT
+    phFencePosts = m
+END SUB
+
+SUB phPostAt (i AS LONG, x AS SINGLE, y AS SINGLE, turned AS SINGLE)
+    phPostX(i) = x: phPostY(i) = y: phPostZ(i) = phHeight(x, y): phPostTurned(i) = turned
+END SUB
+
+'How wide, long and high a look is by itself, and where its lowest place is. 0 if there is no such look.
+FUNCTION phFenceSize& (shows AS LONG, ex AS SINGLE, ey AS SINGLE, ez AS SINGLE, lz AS SINGLE)
+    DIM k AS LONG
+    IF shows < 1 OR shows > UBOUND(phFenceLook) THEN EXIT FUNCTION
+    k = phFenceLook(shows, 0) - 1: IF k < 0 THEN EXIT FUNCTION
+    k = phKit(k).firstNode
+    ex = _MAX(phObNode(k).hx - phObNode(k).lx, .001): ey = _MAX(phObNode(k).hy - phObNode(k).ly, .001): ez = _MAX(phObNode(k).hz - phObNode(k).lz, .001)
+    lz = phObNode(k).lz
+    phFenceSize& = -1
+END FUNCTION
+
+'Which object piece i has.
+FUNCTION phFenceForm& (shows AS LONG, seed AS LONG, i AS LONG)
+    DIM AS LONG n
+    IF shows = PH_LEAFTREE THEN
+        n = phLeavesLost&(phFenceChance(seed, i, 3))
+    ELSE
+        n = 0
+        DO WHILE n < 3: IF phFenceLook(shows, n + 1) = 0 THEN EXIT DO
+            n = n + 1
+        LOOP
+        n = INT(phFenceChance(seed, i, 3) * (n + 1))
+    END IF
+    IF phFenceLook(shows, n) = 0 THEN n = 0
+    phFenceForm& = phFenceLook(shows, n) - 1
+END FUNCTION
+
+'$INCLUDE:'terrain.bm'

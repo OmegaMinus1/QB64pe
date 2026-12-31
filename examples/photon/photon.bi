@@ -116,9 +116,11 @@ TYPE phThingType 'a triangle or a ball
 END TYPE
 TYPE phKitType 'something which can be put into the scene many times: its part of phObThing, phObNode and phObLamp
     firstThing AS LONG: things AS LONG: firstNode AS LONG: nodes AS LONG: firstLamp AS LONG: lamps AS LONG
+    round AS SINGLE 'the radius of its biggest ball
 END TYPE
 TYPE phSpotType 'one of these times
-    object AS LONG: x AS SINGLE: y AS SINGLE: z AS SINGLE: turned AS SINGLE: size AS SINGLE
+    object AS LONG: x AS SINGLE: y AS SINGLE: z AS SINGLE: turned AS SINGLE
+    fx AS SINGLE: fy AS SINGLE: fz AS SINGLE: rise AS SINGLE 'see phPutStretched
 END TYPE
 TYPE phLampType
     x AS SINGLE: y AS SINGLE: z AS SINGLE: radius AS SINGLE: r AS SINGLE: g AS SINGLE: b AS SINGLE: pad AS SINGLE

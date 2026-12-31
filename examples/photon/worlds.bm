@@ -40,10 +40,12 @@ SUB putPlants
                 END IF
             NEXT
             IF near THEN _CONTINUE
+            IF phFences THEN IF phFenceAway(x, y) < 1.8 THEN _CONTINUE
             s = .7 + .6 * chance(i, what * 7 + 3): IF what = STONE THEN s = .4 + 1.4 * chance(i, 40) ^ 3
             putOne what, x, y, chance(i, what * 7 + 4) * 360, s, i
         NEXT
     NEXT
+    phPutFences
     phPutLife
     phBuild
     plantsMoved = 0
@@ -58,11 +60,7 @@ END SUB
 
 'How many leaves tree i still has: 0 all to 3 none. They fall in late autumn, not from all trees at once, and come back in spring.
 FUNCTION leafLoss& (i AS LONG)
-    DIM AS SINGLE s, f
-    s = ph.season + (chance(i, 50) - .5) * .3
-    IF s < 2 OR s > 3.9 THEN EXIT FUNCTION
-    f = (s - 2.1) / .22: IF s > 3 THEN f = (3.9 - s) / .13
-    leafLoss& = _CLAMP(INT(f) + 1, 0, 3)
+    leafLoss& = phLeavesLost&(chance(i, 50))
 END FUNCTION
 
 '=== The weather cycle ==========================================================
@@ -205,6 +203,10 @@ SUB makeKits
     phObjectEnd
 
     phLifeKits
+    phFenceKits
+    FOR i = 0 TO 3: phFenceModel PH_LEAFTREE, i, kit(BROADLEAF, i): NEXT
+    FOR i = 0 TO 2: phFenceModel PH_FIRTREE, i, kit(FIR, i): phFenceModel PH_BOULDER, i, kit(STONE, i): NEXT
+    phFenceModel PH_LIGHT, 0, kit(LANTERN, 0)
 END SUB
 
 'A round piece of wood, thinner at one end. With r2 = 0 it's a cone.
@@ -273,6 +275,14 @@ FUNCTION worldText$
         FOR k = i * PH_WAY TO i * PH_WAY + phBeing(i).points - 1: t$ = t$ + num$(phWayX(k)) + num$(phWayY(k)): NEXT
         t$ = t$ + n$
     NEXT
+    FOR i = 0 TO phFences - 1
+        t$ = t$ + "fence" + num$(phFence(i).kind) + num$(phFence(i).closed) + num$(phFence(i).every) + num$(phFence(i).post)
+        t$ = t$ + num$(phFence(i).across) + num$(phFence(i).along) + num$(phFence(i).tall) + num$(phFence(i).turns) + num$(phFence(i).varies)
+        t$ = t$ + num$(phFence(i).rails) + num$(phFence(i).rail) + num$(phFence(i).low) + num$(phFence(i).high) + num$(phFence(i).railTall) + num$(phFence(i).railThick)
+        t$ = t$ + num$(phFence(i).seed)
+        FOR k = i * PH_FENCE_POINTS TO i * PH_FENCE_POINTS + phFence(i).points - 1: t$ = t$ + num$(phFenceX(k)) + num$(phFenceY(k)): NEXT
+        t$ = t$ + n$
+    NEXT
     worldText$ = t$
 END FUNCTION
 
@@ -284,7 +294,7 @@ END FUNCTION
 SUB worldFrom (t$)
     DIM AS LONG at, e, n, i, s
     DIM l$, word$, v(4000) AS SINGLE
-    phShapes = 0: phPoints = 0: plants = 0: phBeings = 0
+    phShapes = 0: phPoints = 0: plants = 0: phBeings = 0: phFences = 0
     phLifeNew = -1
     trees = 0: firs = 0: stones = 0
     at = 1
@@ -311,6 +321,15 @@ SUB worldFrom (t$)
                     s = phAddBeing&(v(0), v(1), v(2), v(3), v(4))
                     phBeing(s).a = v(5): phBeing(s).b = v(6): phBeing(s).c = v(7)
                     FOR i = 8 TO n - 2 STEP 2: phAddWay s, v(i), v(i + 1): NEXT
+                END IF
+            CASE "fence"
+                IF n >= 18 AND v(0) >= PH_WOODEN AND v(0) <= PH_TREES THEN
+                    s = phAddFence&(v(0))
+                    phFence(s).closed = v(1): phFence(s).every = v(2): phFence(s).post = v(3)
+                    phFence(s).across = v(4): phFence(s).along = v(5): phFence(s).tall = v(6): phFence(s).turns = v(7): phFence(s).varies = v(8)
+                    phFence(s).rails = _CLAMP(v(9), 0, 8): phFence(s).rail = v(10): phFence(s).low = v(11): phFence(s).high = v(12)
+                    phFence(s).railTall = v(13): phFence(s).railThick = v(14): phFence(s).seed = v(15)
+                    FOR i = 16 TO n - 2 STEP 2: phAddFencePoint s, v(i), v(i + 1): NEXT
                 END IF
         END SELECT
     LOOP
@@ -346,6 +365,10 @@ SUB firstWorld
         IF i < 3 THEN t$ = t$ + "put 6 -53" + num$(-83 + i * 3) + " 90 1" + n$
     NEXT
     t$ = t$ + "put 6 -37 -83 90 1" + n$ + "put 6 -37 -77 90 1" + n$ + "put 4 -51 -83 0 1" + n$
+    'a paddock with a gap to go in, a garden's hedge, and trees along the road
+    t$ = t$ + "fence 0 0 2.5 1 .14 .14 1.2 0 0 2 9 .45 1 .12 .05 1 24 -84 23 -98 46 -101 53 -76 28 -68 25 -78" + n$
+    t$ = t$ + "fence 3 0 1.1 4 1.3 1.7 1.7 180 .12 0 9 .45 1 .12 .05 2 24 19 19 19 19 4 25 4" + n$
+    t$ = t$ + "fence 4 0 8 5 4.2 4.2 5.2 180 .2 0 9 .45 1 .12 .05 3 78 35 130 56" + n$
     worldFrom t$
 END SUB
 
@@ -358,3 +381,4 @@ FUNCTION worldFile$ (f$)
 END FUNCTION
 
 '$INCLUDE:'life.bm'
+'$INCLUDE:'fence.bm'

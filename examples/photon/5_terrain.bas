@@ -4,6 +4,7 @@
 'moved and changed at any time. Paint goes on top, and trees and houses stand on it wherever it goes.
 'Rain, snow, leaves and ice gather where they would: snow on hills first and not below roofs, leaves below trees.
 'On the page Life are robots which guard a place, carts, doors with their keys, and lifts. L lets them live.
+'The fence wizard on the page Place draws fences, walls, hedges and rows of trees from point to point.
 '
 'Start it with the name of a saved world to open that. 6_walk.bas walks around in them.
 OPTION _EXPLICIT
@@ -11,10 +12,11 @@ OPTION _EXPLICIT
 
 CONST WIDE = 1280, HIGH = 720, PANEL = 280
 CONST MIDDLE = -1, RIM = -2, TOP = -3 'handles of a shape. The points of a road or a river have their numbers
+DIM SHARED AS LONG fence, drawing, fenceTab, escaped 'drawing: clicks add points to the fence
 DIM SHARED AS LONG page, chosen, handle, dragging, material, stamp, hidden, walking, stroke, being, bringing, alive, walled
 DIM SHARED AS SINGLE brush, stampSize, lastX, lastY, listTop
 DIM SHARED AS LONG mx, my, oldMx, oldMy, mouse, mouse2, click, wheel, uiY, undos, redos
-DIM SHARED hot$, status$, undo$(40), redo$(40), kindName$(6), paintName$(6), plantName$(6), beingName$(4)
+DIM SHARED hot$, status$, undo$(40), redo$(40), kindName$(6), paintName$(6), plantName$(6), beingName$(4), fenceName$(4), lookName$(11)
 DIM k AS LONG, i AS LONG
 DIM nobody AS phYouType, now AS DOUBLE, last AS DOUBLE
 
@@ -22,17 +24,21 @@ FOR i = 1 TO 6: READ kindName$(i): NEXT
 FOR i = 0 TO 6: READ paintName$(i): NEXT
 FOR i = 0 TO 6: READ plantName$(i): NEXT
 FOR i = 0 TO 4: READ beingName$(i): NEXT
+FOR i = 0 TO 4: READ fenceName$(i): NEXT
+FOR i = 0 TO 11: READ lookName$(i): NEXT
 DATA hill,plateau,lake,road,river,paint
 DATA take away,grass,dirt,rock,gravel,sand,snow
 DATA leafy tree,fir,rock,house,lantern,campfire,wall
 DATA robot,cart,door,key,lift
+DATA wooden,chain,wall,hedge,trees
+DATA none,wood,iron,stone,bush,leafy tree,fir,rock,lantern,wood,wire,stone
 
 SCREEN _NEWIMAGE(WIDE, HIGH, 32)
 _TITLE "Photon: terrain"
 _GLRENDER _BEHIND
 _PRINTMODE _KEEPBACKGROUND
 
-brush = 4: stampSize = 1: material = PH_DIRT: chosen = -1: being = -1: bringing = -1
+brush = 4: stampSize = 1: material = PH_DIRT: chosen = -1: being = -1: bringing = -1: fence = -1
 makeKits
 IF LEN(COMMAND$(1)) THEN openWorld COMMAND$(1) ELSE firstWorld
 ph.x = -8: ph.y = -112: ph.z = phHeight(-8, -112) + 9: ph.yaw = 12: ph.pitch = -7: ph.fov = 60
@@ -58,8 +64,18 @@ DO
     END IF
     IF hidden = 0 THEN marks
     _DISPLAY
-LOOP WHILE phRunning
+LOOP WHILE goesOn&
 SYSTEM
+
+FUNCTION goesOn& 'Esc ends the program, but while a fence is drawn only that
+    goesOn& = phRunning
+    IF _KEYDOWN(27) THEN
+        IF drawing THEN fenceDone: escaped = -1
+        IF escaped AND LEN(phError$) = 0 THEN goesOn& = -1
+    ELSE
+        escaped = 0
+    END IF
+END FUNCTION
 
 '=== The mouse and the keys =====================================================
 
@@ -82,6 +98,7 @@ SUB keys (k AS LONG)
             IF k = 26 OR (ctrl& AND (k = ASC("z") OR k = ASC("Z"))) THEN goBack
             IF k = 25 OR (ctrl& AND (k = ASC("y") OR k = ASC("Y"))) THEN goForward
         CASE 21248: removeChosen 'Del
+        CASE 13: IF drawing THEN fenceDone 'Enter
         CASE 15104: hidden = NOT hidden 'F1
         CASE 16128: saveWorld 'F5
         CASE 17152: openWorld "" 'F9
@@ -124,6 +141,7 @@ SUB edit
     IF page = 1 THEN editPaint
     IF page = 2 THEN editPlants
     IF page = 3 THEN editLife
+    IF page = 6 THEN editFence
     IF wheel <> 0 AND mx >= PANEL THEN
         IF page = 1 OR page = 2 THEN brush = _CLAMP(brush * 1.15 ^ -wheel, .5, 30) ELSE ph.x = ph.x - SIN(_D2R(ph.yaw)) * wheel * 3: ph.y = ph.y - COS(_D2R(ph.yaw)) * wheel * 3
     END IF
@@ -213,6 +231,7 @@ END SUB
 
 SUB removeChosen
     IF page = 3 THEN removeBeing: EXIT SUB
+    IF page = 6 THEN removeFence: EXIT SUB
     IF chosen < 0 OR chosen >= phShapes THEN EXIT SUB
     remember
     phRemoveShape chosen
@@ -288,11 +307,11 @@ SUB editPlants
     IF blocked = 0 THEN addPlant stamp, x, y, RND * 360, stampSize * (.8 + RND * .45)
 END SUB
 
-'The end of a wall or a gate which is nearer than r: x and y go there, and a becomes the way it leads on, turned as ph.yaw
-'is. Then walls and doors fit to each other.
+'The end of a wall, a gate or another fence which is nearer than r: x and y go there, and a becomes the way it leads on,
+'turned as ph.yaw is. Then they fit to each other.
 SUB wallEnd (x AS SINGLE, y AS SINGLE, a AS SINGLE, r AS SINGLE)
     DIM AS LONG i, k
-    DIM AS SINGLE ex, ey, l, d, best, turned, x0, y0
+    DIM AS SINGLE ex, ey, l, d, best, turned, x0, y0, x1, y1, x2, y2
     best = r: x0 = x: y0 = y
     FOR i = 0 TO plants + phBeings - 1
         IF i < plants THEN
@@ -306,6 +325,13 @@ SUB wallEnd (x AS SINGLE, y AS SINGLE, a AS SINGLE, r AS SINGLE)
             d = SQR((ex + COS(_D2R(turned)) * l * k - x0) ^ 2 + (ey - SIN(_D2R(turned)) * l * k - y0) ^ 2)
             IF d < best THEN best = d: x = ex + COS(_D2R(turned)) * l * k: y = ey - SIN(_D2R(turned)) * l * k: a = turned + 90 * k
         NEXT
+    NEXT
+    FOR i = 0 TO phFences - 1
+        IF phFence(i).closed OR phFence(i).points < 2 OR (i = fence AND page = 6) THEN _CONTINUE
+        phFenceStretch i, 0, x2, y2, x1, y1
+        d = SQR((x2 - x0) ^ 2 + (y2 - y0) ^ 2): IF d < best THEN best = d: x = x2: y = y2: a = _R2D(_ATAN2(x2 - x1, y2 - y1))
+        phFenceStretch i, phFence(i).points - 2, x1, y1, x2, y2
+        d = SQR((x2 - x0) ^ 2 + (y2 - y0) ^ 2): IF d < best THEN best = d: x = x2: y = y2: a = _R2D(_ATAN2(x2 - x1, y2 - y1))
     NEXT
 END SUB
 
@@ -440,6 +466,179 @@ SUB addToWay 'on from its last points
     phAddWay being, _CLAMP(x + dx / l * 12, -250, 250), _CLAMP(y + dy / l * 12, -250, 250)
 END SUB
 
+'=== The fence wizard ============================================================
+
+SUB editFence
+    DIM AS LONG i, k, n, was
+    DIM AS SINGLE x, y, z, sx, sy, tx, ty, d, near, u, a
+    IF mouse = 0 THEN dragging = 0
+    IF click AND drawing THEN 'the next point
+        IF underMouse&(x, y, z, -1) = 0 THEN EXIT SUB
+        IF fence >= 0 THEN
+            n = phFence(fence).points
+            IF n > 1 THEN IF overPoint&(n - 1) THEN fenceDone: EXIT SUB
+            IF n > 2 THEN IF overPoint&(0) THEN remember: phFence(fence).closed = -1: plantsMoved = -1: fenceDone: EXIT SUB
+        END IF
+        remember
+        IF fence < 0 THEN fence = phAddFence&(drawing - 1)
+        wallEnd x, y, a, 1.2
+        phAddFencePoint fence, x, y
+        plantsMoved = -1
+        status$ = "Enter or its last point ends it"
+        IF phFence(fence).points = PH_FENCE_POINTS THEN fenceDone: status$ = "no more than" + STR$(PH_FENCE_POINTS) + " points"
+        EXIT SUB
+    END IF
+    IF click THEN 'one of its points, or another fence
+        near = 15
+        IF fence >= 0 THEN
+            FOR i = 0 TO phFence(fence).points - 1
+                IF pointAt&(i, sx, sy) THEN
+                    d = SQR((sx - mx) ^ 2 + (sy - my) ^ 2): IF overPoint&(i) THEN d = _MIN(d, 10)
+                    IF d < near THEN near = d: handle = i: dragging = -1
+                END IF
+            NEXT
+        END IF
+        IF dragging THEN remember: EXIT SUB
+        was = fence: fence = -1: near = 12
+        FOR i = 0 TO phFences - 1
+            FOR k = 0 TO phFenceStretches&(i) - 1
+                phFenceStretch i, k, x, y, tx, ty
+                n = 1 + INT(SQR((tx - x) ^ 2 + (ty - y) ^ 2) / 1.5)
+                FOR n = n TO 0 STEP -1
+                    u = n / (1 + INT(SQR((tx - x) ^ 2 + (ty - y) ^ 2) / 1.5))
+                    IF onScreen&(x + (tx - x) * u, y + (ty - y) * u, phHeight(x + (tx - x) * u, y + (ty - y) * u) + phFence(i).tall / 2, sx, sy) THEN
+                        d = SQR((sx - mx) ^ 2 + (sy - my) ^ 2): IF d < near THEN near = d: fence = i
+                    END IF
+                NEXT
+            NEXT
+        NEXT
+        IF fence < 0 THEN fence = was
+    END IF
+    IF dragging = 0 OR fence < 0 OR (mx = oldMx AND my = oldMy) THEN EXIT SUB
+    IF underMouse&(x, y, z, -1) = 0 THEN EXIT SUB
+    wallEnd x, y, a, 1.2
+    phFenceX(fence * PH_FENCE_POINTS + handle) = x: phFenceY(fence * PH_FENCE_POINTS + handle) = y
+    plantsMoved = -1
+END SUB
+
+'Where point i of the fence is in the window.
+FUNCTION pointAt& (i AS LONG, sx AS SINGLE, sy AS SINGLE)
+    DIM k AS LONG
+    k = fence * PH_FENCE_POINTS + i
+    pointAt& = onScreen&(phFenceX(k), phFenceY(k), phHeight(phFenceX(k), phFenceY(k)) + .3, sx, sy)
+END FUNCTION
+
+FUNCTION overPoint& (i AS LONG) 'is the mouse on its mark, or on the ground below it?
+    DIM AS LONG k
+    DIM AS SINGLE sx, sy, gx, gy
+    k = fence * PH_FENCE_POINTS + i
+    IF pointAt&(i, sx, sy) = 0 THEN EXIT FUNCTION
+    IF onScreen&(phFenceX(k), phFenceY(k), phHeight(phFenceX(k), phFenceY(k)), gx, gy) = 0 THEN EXIT FUNCTION
+    overPoint& = ABS(sx - mx) < 10 AND my > sy - 10 AND my < gy + 10
+END FUNCTION
+
+SUB fenceDone 'no more points. One alone is no fence
+    drawing = 0: status$ = ""
+    IF fence < 0 THEN EXIT SUB
+    IF phFence(fence).points < 2 THEN phRemoveFence fence: fence = -1: plantsMoved = -1: undos = _MAX(undos - 1, 0)
+END SUB
+
+SUB removeFence
+    drawing = 0
+    IF fence < 0 OR fence >= phFences THEN EXIT SUB
+    remember
+    phRemoveFence fence
+    fence = -1: plantsMoved = -1
+END SUB
+
+SUB fencePage
+    DIM AS LONG i, k, n, a
+    DIM AS SINGLE v, dx, dy, l
+    words "Press one, then click from point"
+    words "to point over the ground:"
+    FOR i = 0 TO 4
+        k = drawing = i + 1: IF drawing < 0 THEN k = 0
+        IF button&(8 + (i MOD 3) * 90, uiY + (i \ 3) * 27, 84, fenceName$(i), k) THEN
+            IF drawing THEN fenceDone
+            fence = -1: drawing = i + 1: status$ = "click where it begins"
+        END IF
+    NEXT
+    IF drawing THEN IF button&(188, uiY + 27, 84, "Done", 0) THEN fenceDone
+    uiY = uiY + 62
+    IF fence >= phFences THEN fence = -1
+    IF fence < 0 THEN
+        IF drawing THEN
+            words "Enter, Esc or a click on its last": words "point ends it, one on its first": words "point makes it a ring."
+        ELSEIF phFences THEN
+            words "Or click on a fence in the view,": words "to move or change it."
+        END IF
+        EXIT SUB
+    END IF
+    k = phFence(fence).kind
+    words "This one," + STR$(phFence(fence).points) + " points:"
+    IF button&(8, uiY, 84, "Line", fenceTab = 0) THEN fenceTab = 0
+    IF button&(98, uiY, 84, "Posts", fenceTab = 1) THEN fenceTab = 1
+    IF button&(188, uiY, 84, "Rails", fenceTab = 2) THEN fenceTab = 2
+    uiY = uiY + 32
+    SELECT CASE fenceTab
+        CASE 0
+            IF button&(8, uiY, 128, "Add points", drawing < 0) AND drawing = 0 THEN
+                IF phFence(fence).closed THEN remember: phFence(fence).closed = 0: n = -1
+                drawing = -1: status$ = "click where it goes on"
+            END IF
+            IF button&(144, uiY, 128, "Drop a point", 0) AND phFence(fence).points > 2 THEN remember: phDropFencePoint fence: n = -1
+            IF button&(8, uiY + 27, PANEL - 16, "Joins its start", phFence(fence).closed) AND phFence(fence).points > 2 THEN remember: phFence(fence).closed = NOT phFence(fence).closed: n = -1
+            IF button&(8, uiY + 54, 128, "Copy it", 0) THEN 'two metres to the side
+                IF drawing THEN fenceDone
+                IF fence >= 0 THEN
+                    remember
+                    phFenceStretch fence, 0, dx, dy, v, l: dx = v - dx: dy = l - dy: l = _MAX(SQR(dx * dx + dy * dy), .01)
+                    k = fence: fence = phAddFence&(phFence(k).kind)
+                    a = phFence(fence).seed: phFence(fence) = phFence(k): phFence(fence).seed = a: phFence(fence).points = 0
+                    FOR i = k * PH_FENCE_POINTS TO k * PH_FENCE_POINTS + phFence(k).points - 1: phAddFencePoint fence, phFenceX(i) + dy / l * 2, phFenceY(i) - dx / l * 2: NEXT
+                    n = -1
+                END IF
+            END IF
+            IF button&(144, uiY + 54, 128, "Remove it (Del)", 0) THEN removeFence: EXIT SUB
+            uiY = uiY + 90
+            words "Drag its points in the view."
+            words "Make it start again as:"
+            FOR i = 0 TO 4
+                IF button&(8 + (i MOD 3) * 90, uiY + (i \ 3) * 27, 84, fenceName$(i), phFence(fence).kind = i) THEN remember: phFenceKind fence, i: n = -1
+            NEXT
+        CASE 1
+            FOR i = 0 TO PH_LIGHT
+                IF button&(8 + (i MOD 3) * 90, uiY + (i \ 3) * 27, 84, lookName$(i), phFence(fence).post = i) THEN remember: phFencePost fence, i: n = -1
+            NEXT
+            uiY = uiY + 88
+            n = n OR slider&("One every", phFence(fence).every, .3, 20, "1 m", -1)
+            IF phFence(fence).post THEN
+                n = n OR slider&("Width", phFence(fence).across, .05, 8, "2 m", -1)
+                n = n OR slider&("Length", phFence(fence).along, .05, 8, "2 m", -1)
+                n = n OR slider&("Height", phFence(fence).tall, .2, 12, "2 m", -1)
+                n = n OR slider&("Turned by chance", phFence(fence).turns, 0, 180, "0", -1)
+                v = phFence(fence).varies * 100
+                IF slider&("Bigger or smaller by chance", v, 0, 50, "0 %", -1) THEN phFence(fence).varies = v / 100: n = -1
+            END IF
+        CASE 2
+            FOR i = PH_BEAM TO PH_MASONRY
+                IF button&(8 + (i - PH_BEAM) * 90, uiY, 84, lookName$(i), phFence(fence).rail = i AND phFence(fence).rails > 0) THEN
+                    remember: phFenceRail fence, i: n = -1
+                END IF
+            NEXT
+            uiY = uiY + 34
+            v = phFence(fence).rails
+            IF slider&("How many", v, 0, 4, "0", -1) THEN IF CLNG(v) <> phFence(fence).rails THEN phFence(fence).rails = CLNG(v): n = -1
+            IF phFence(fence).rails THEN
+                IF slider&("Middle of the highest", phFence(fence).high, 0, 6, "2 m", -1) THEN phFence(fence).low = _MIN(phFence(fence).low, phFence(fence).high): n = -1
+                IF phFence(fence).rails > 1 THEN IF slider&("Middle of the lowest", phFence(fence).low, 0, 6, "2 m", -1) THEN phFence(fence).high = _MAX(phFence(fence).low, phFence(fence).high): n = -1
+                n = n OR slider&("Their height", phFence(fence).railTall, .03, 6, "2 m", -1)
+                n = n OR slider&("Their thickness", phFence(fence).railThick, .02, 2, "2 m", -1)
+            END IF
+    END SELECT
+    IF n THEN plantsMoved = -1
+END SUB
+
 '=== The controls on the left ===================================================
 
 SUB controls
@@ -449,7 +648,7 @@ SUB controls
     x = 5
     FOR i = 0 TO 5
         s$ = _TRIM$(MID$("Land   Paint  Place  Life   World  Weather", i * 7 + 1, 7))
-        IF button&(x, 6, LEN(s$) * 8 + 3, s$, page = i) THEN page = i: dragging = 0: bringing = -1
+        IF button&(x, 6, LEN(s$) * 8 + 3, s$, page = i OR (page = 6 AND i = 2)) THEN toPage i
         x = x + LEN(s$) * 8 + 5
     NEXT
     uiY = 38
@@ -460,6 +659,7 @@ SUB controls
         CASE 3: lifePage
         CASE 4: worldPage
         CASE 5: weatherPage
+        CASE 6: fencePage
     END SELECT
     s$ = "Weather cycle (C): off": IF cycleOn& THEN s$ = "Weather cycle (C): on"
     IF button&(8, HIGH - 106, PANEL - 16, s$, cycleOn&) THEN switchCycle
@@ -469,6 +669,11 @@ SUB controls
     _PRINTSTRING (10, HIGH - 40), "Ctrl+Z, Ctrl+Y: undo   F1: hide"
     COLOR _RGB32(255, 220, 120)
     _PRINTSTRING (10, HIGH - 20), LEFT$(status$, 34)
+END SUB
+
+SUB toPage (i AS LONG)
+    IF drawing THEN fenceDone
+    page = i: dragging = 0: bringing = -1: click = 0
 END SUB
 
 FUNCTION button& (x AS LONG, y AS LONG, w AS LONG, s$, lit AS LONG)
@@ -598,6 +803,7 @@ SUB plantsPage
     FOR i = 0 TO 6
         IF button&(8 + (i MOD 3) * 90, uiY + (i \ 3) * 27, 84, plantName$(i), stamp = i) THEN stamp = i
     NEXT
+    IF button&(98, uiY + 54, 174, "Fence wizard", 0) THEN toPage 6
     uiY = uiY + 90
     n = slider&("Size", stampSize, .3, 3, "2", 0)
     n = slider&("Brush (mouse wheel)", brush, .5, 30, "1 m", 0)
@@ -658,6 +864,31 @@ SUB marks
     DIM AS SINGLE x, y, z, sx, sy, r, tx, ty
     DIM c AS _UNSIGNED LONG
     SELECT CASE page
+        CASE 6
+            FOR s = 0 TO phFences - 1
+                IF phFence(s).points = 0 THEN _CONTINUE
+                c = _RGBA32(255, 215, 70, 200): IF s = fence THEN c = _RGB32(255, 215, 50)
+                IF s = fence THEN
+                    FOR i = 0 TO phFenceStretches&(s) - 1: phFenceStretch s, i, x, y, tx, ty: groundLine x, y, tx, ty, c: NEXT
+                END IF
+                FOR h = 0 TO phFence(s).points - 1
+                    IF h > 0 AND s <> fence THEN EXIT FOR
+                    i = s * PH_FENCE_POINTS + h: x = phFenceX(i): y = phFenceY(i)
+                    IF onScreen&(x, y, phHeight(x, y) + .3, sx, sy) THEN
+                        IF sx > PANEL + 5 THEN
+                            LINE (sx - 5, sy - 5)-(sx + 5, sy + 5), c, B
+                            IF s = fence THEN LINE (sx - 4, sy - 4)-(sx + 4, sy + 4), _RGBA32(255, 215, 50, 110), BF
+                            IF s <> fence THEN COLOR c: _PRINTSTRING (sx + 10, sy - 8), fenceName$(phFence(s).kind)
+                        END IF
+                    END IF
+                NEXT
+            NEXT
+            IF drawing <> 0 AND mx >= PANEL THEN
+                IF underMouse&(x, y, z, -1) THEN
+                    ring x, y, .5, _RGB32(255, 215, 50)
+                    IF fence >= 0 THEN i = fence * PH_FENCE_POINTS + phFence(fence).points - 1: groundLine phFenceX(i), phFenceY(i), x, y, _RGB32(255, 215, 50)
+                END IF
+            END IF
         CASE 3
             FOR s = 0 TO phBeings - 1
                 c = _RGBA32(120, 220, 255, 200): IF s = being THEN c = _RGB32(90, 215, 255)
@@ -740,7 +971,7 @@ END SUB
 '=== Undo, and files ============================================================
 
 SUB toWorld (t$) 'to another world, or this one as it was
-    chosen = -1: being = -1: dragging = 0
+    chosen = -1: being = -1: dragging = 0: fence = -1: drawing = 0
     worldFrom t$
 END SUB
 
@@ -754,9 +985,15 @@ SUB remember
 END SUB
 
 SUB goBack
+    DIM AS LONG f, d
     IF undos = 0 THEN status$ = "nothing to undo": EXIT SUB
+    f = fence: d = drawing
     IF redos <= 40 THEN redo$(redos) = worldText$: redos = redos + 1
     undos = undos - 1: toWorld undo$(undos): status$ = "undone"
+    IF page = 6 THEN 'on with the same fence, without its last point
+        IF f < phFences THEN fence = f
+        drawing = d: IF drawing < 0 AND fence < 0 THEN drawing = 0
+    END IF
 END SUB
 
 SUB goForward

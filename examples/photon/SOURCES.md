@@ -35,6 +35,7 @@ These are new, but follow how TorquePhoton does it or use its numbers.
 | How robots, carts, doors, keys, lifts, birds and fish behave in `life.bm` | World Builder's `ENEMY.BI`, `VEHICLE.BI`, `MOVER.BI`, `PICKUP.BI`, `DANGER.BI`, `WALK.BI` and `LIFE.BI` |
 | How the cart, the door, the key and the lift look in `life.bm` | World Builder's `make-cart.py` and `make-assets.py` |
 | Footprints and wheel marks in `terrain.bm`, and their shapes in `land.glsl` | World Builder's `FOOT.BI` |
+| Fences in `fence.bm` and their wizard in `5_terrain.bas`: their kinds and numbers, posts from point to point, rails up and down the hills | World Builder's `FENCE.BI`, TorquePhoton's `fenceLine.cpp` and its Fences wizard in `terrainShapeTools.ed.tscript` |
 
 All of BASV's World Builder was committed by Matthew A Motsinger, too. `robot.glb` is its robot, copied as it is: its `make-robot.py` made it. It's from BASV's commit `b0f01308e`.
 
@@ -42,7 +43,7 @@ TorquePhoton traces rays with the graphics card's ray tracing hardware through V
 
 ## Written for this library
 
-`photon.bi`, `photon.bm`, things which move in `models.bm`, `life.bi`, `terrain.bi` and the rest of `terrain.bm` (the noise, the grids, how snow, water and leaves gather and go), how rays walk over the ground in `land.glsl`, `models.bi`, `models.bm`, the rest of `models.h`, `metaltrace.h`, the examples (with how one walks, swims and flies in `6_walk.bas`) and `make_walker.py` with the `walker.glb` it makes, and in `shaders/`: `fill`, `refit`, `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
+`photon.bi`, `photon.bm`, things which move in `models.bm`, `life.bi`, `fence.bi`, what posts and rails look like in `fence.bm`, `terrain.bi` and the rest of `terrain.bm` (the noise, the grids, how snow, water and leaves gather and go), how rays walk over the ground in `land.glsl`, `models.bi`, `models.bm`, the rest of `models.h`, `metaltrace.h`, the examples (with how one walks, swims and flies in `6_walk.bas`) and `make_walker.py` with the `walker.glb` it makes, and in `shaders/`: `fill`, `refit`, `air`, `cloudsDepth`, `cloudsIn`, `cloudsMain`, `common`, `compat`, `final` (rain, snow, lightning and the picture's colors), `full`, `probe`, `sky` and `sky2` (stars and moon), `tables`.
 
 Models are read with Assimp, which is not part of this folder and has [its own license](../../licenses/license_assimp.txt).
 

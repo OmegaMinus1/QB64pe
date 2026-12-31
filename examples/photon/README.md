@@ -12,7 +12,7 @@ The sky, the clouds, the weather and the way characters bend come from Matthew A
 | [2_weather.bas](2_weather.bas) | A village in rain, snow and lightning | `1` to `4`: clear, overcast, rain, snow, `N`: season, `T`: an hour on, Space: ray or path tracing |
 | [3_rays.bas](3_rays.bas) | Glass, metal and lamps | Space: ray or path tracing, `T`: time, `F`: denoiser, `1` `2`: full or half size, `P`: save a picture |
 | [4_character.bas](4_character.bas) | Characters which walk, run, wave and dance, moved by compute shaders | `1` to `5`: clip, Space: stop, `M`: ray or path tracing, `C`: graphics card or processor, `B`: matrices or dual quaternions, `H`: ray tracing hardware, `F`: 60 or as many pictures as possible, `T`: time, `P`: save a picture |
-| [5_terrain.bas](5_terrain.bas) | An editor for landscapes, for the robots, carts, doors, keys and lifts in them, and the seasons going over them | The mouse, `C`: weather cycle on or off, `L`: let the robots and carts live, `G`: walk, Space: ray or path tracing, Ctrl+Z, Ctrl+Y: undo, redo, F1: hide the controls, F5, F9: save, open, `P`: save a picture |
+| [5_terrain.bas](5_terrain.bas) | An editor for landscapes, with a wizard for fences, walls and hedges, for the robots, carts, doors, keys and lifts in them, and the seasons going over them | The mouse, Enter: end a fence, `C`: weather cycle on or off, `L`: let the robots and carts live, `G`: walk, Space: ray or path tracing, Ctrl+Z, Ctrl+Y: undo, redo, F1: hide the controls, F5, F9: save, open, `P`: save a picture |
 | [6_walk.bas](6_walk.bas) | A saved landscape from inside: walk, jump, swim, slide over frozen lakes, drive a cart, get away from robots, or fly | The mouse looks around, Tab: free the mouse, Space: jump or fly up, `F`: fly or walk, mouse wheel: how fast to fly, right button: look closer, `E`: into a cart and out, `C`: weather cycle on or off, `1` to `4`: season, `R`: rain or snow, `T`: half an hour on, `M`: ray or path tracing, F9: open another world, F1: hide the text, `P`: save a picture |
 
 Start `4_character` with the name of a model to see that instead, for example `4_character soldier.glb`, and `5_terrain` or `6_walk` with the name of a saved world. Without a name, `6_walk` asks which world to open; cancel that to see the valley which `5_terrain` starts with.
@@ -111,6 +111,7 @@ Make a tree once and put it into the scene a thousand times:
 | `o = phObject&` | What you make from here on goes into an object, around 0, 0, 0 |
 | `phObjectEnd` | Until here |
 | `phPut o, x, y, z, turned, size` | Puts a copy into the scene, its 0, 0, 0 at this place |
+| `phPutStretched o, x, y, z, turned, fx, fy, fz, rise` | The same, but `fx` times as wide, `fy` times as long and `fz` times as high. With `rise` it leans along its y: up by so many metres for each metre, while its sides stay upright. Its balls stay round |
 | `phPutNone` | Takes all copies away, but not the objects |
 
 They show with the next `phBuild`. Copies are quick to change: `phBuild` takes about 0.05 seconds for 700 copies with 35,000 triangles and balls.
@@ -171,7 +172,7 @@ phBuild
 
 After changing `land.height`, `land.size` (metres from hill to hill), `land.seed`, `land.seaOn` or `land.sea` (its level) call `phTerrain`.
 
-[worlds.bi](worlds.bi) and [worlds.bm](worlds.bm) have what `5_terrain.bas` and `6_walk.bas` share: the trees, rocks and houses, the weather cycle, and worlds as text. A program which includes them can open a saved world with `makeKits` and then `worldFrom _READFILE$("my.world")`.
+[worlds.bi](worlds.bi) and [worlds.bm](worlds.bm) have what `5_terrain.bas` and `6_walk.bas` share: the trees, rocks and houses, the fences, the weather cycle, and worlds as text. A program which includes them can open a saved world with `makeKits` and then `worldFrom _READFILE$("my.world")`.
 
 ### Footprints, wheel marks and rings
 
@@ -196,6 +197,50 @@ Each square metre has its own snow, wetness and leaves, and they come and go wit
 - **Water** freezes from its shores, and then snow lies on the ice.
 
 `ph.snowTime`, `land.meltTime`, `land.dryTime` and `land.iceTime` are how many seconds these take. `land.warmth`, `land.snow`, `land.wet`, `land.leaves` and `land.ice` tell how things are. The trees of [5_terrain.bas](5_terrain.bas) lose their leaves by being put again as an object with fewer.
+
+## Fences
+
+Fences, walls, hedges and rows of trees go along points and follow the ground. Include `fence.bi` in place of `terrain.bi`, and `fence.bm` in place of `terrain.bm`, or beside `life.bi` and `life.bm`. `worlds.bi` includes all of them.
+
+```vb
+phTerrain
+phFenceKits
+f = phAddFence&(PH_WOODEN)
+phAddFencePoint f, -8, 12: phAddFencePoint f, 6, 14: phAddFencePoint f, 9, 30
+f = phAddFence&(PH_WALL)
+phAddFencePoint f, -8, 16: phAddFencePoint f, 0, 17: phAddFencePoint f, -2, 26
+phFence(f).closed = -1
+phFence(f).tall = 2.2
+phPutFences
+phBuild
+```
+
+| Command | What it does |
+|---|---|
+| `phFenceKits` | Makes the posts and rails. Once, or again after `phClear` |
+| `f = phAddFence&(kind)` | A new one: `PH_WOODEN`, `PH_CHAIN`, `PH_WALL`, `PH_HEDGE` or `PH_TREES` |
+| `phAddFencePoint f, x, y`, `phDropFencePoint f` | Adds a point, up to 40, or takes the last one away |
+| `phRemoveFence f` | Takes it away. The ones after it move down by one |
+| `phFenceKind f, kind` | Lets it start again as another kind, on the same points |
+| `phFencePost f, look` | Other posts: `PH_NOPOST`, `PH_POST`, `PH_IRON`, `PH_PIER`, `PH_BUSH`, or one of your own |
+| `phFenceRail f, look` | Other rails: `PH_BEAM`, `PH_MESH` or `PH_MASONRY` |
+| `phFenceModel look, form, o` | Gives a look your own object `o`, made between `phObject&` and `phObjectEnd` |
+| `phPutFences` | Puts all of them into the scene. Before `phBuild`, and after `phPutNone` if you call that |
+| `phFenceAway(x, y)` | How far it is to the nearest one |
+
+`PH_TREES` and the looks `PH_LEAFTREE`, `PH_FIRTREE`, `PH_BOULDER` and `PH_LIGHT` have no objects until you give them some with `phFenceModel`, as `worlds.bm` does with its trees, rocks and lanterns. A look can have up to four, with `form` from 0 to 3, which take turns by chance. For `PH_LEAFTREE` they are the tree with all, many, few and no leaves, and the season chooses.
+
+After you change something in `phFence(f)`, put them again:
+
+- `.every`: metres from post to post, at most. Each point gets a post, too, and the ones between are spread evenly
+- `.across`, `.along`, `.tall`: how wide, long and high a post is
+- `.turns`, `.varies`: by chance turned by up to so many degrees, and bigger or smaller, .2 for up to 20 %
+- `.rails`: how many, one above the other. `.high` and `.low` are how high the middle of the highest and lowest one are, `.railTall` and `.railThick` how big each is
+- `.closed`: not 0 if it goes on from its last point to its first
+
+People, robots and carts can't get through, except between trees. Snow lies on them like on everything else.
+
+In `5_terrain`, press "Fence wizard" on the page Place and choose a kind. Then click from point to point over the ground. Enter, Esc, "Done" or a click on the last point ends it, and a click on the first point makes it a ring. Ctrl+Z takes back one point at a time. Near a door or the end of another fence, a point goes exactly there, and doors go to the ends of fences in the same way. Click on a fence to change it: drag its points, or press Line, Posts or Rails.
 
 ## Robots, carts, doors, keys, lifts, birds and fish
 
@@ -282,12 +327,12 @@ Pictures a second on an M5 MacBook with `4_character.bas`, 48,279 triangles and 
 
 Of each full size picture, tracing takes 6 ms with ray tracing and 12 ms with path tracing. The sky, the clouds, the denoiser and the last pass take the rest, whatever the mode.
 
-`5_terrain.bas` as it starts, about 41,000 triangles and balls, `ph.fps` at 200. The PC traces 960x540, the MacBook 1280x720:
+`5_terrain.bas` as it starts, about 44,000 triangles and balls, `ph.fps` at 200. The PC traces 960x540, the MacBook 1280x720:
 
 | | Summer | Deep snow | Snow, path tracing |
 |---|---|---|---|
-| PC, a shader | 104 | 70 | 57 |
-| M5 MacBook, ray tracing hardware | 66 | 62 | 58 |
+| PC, a shader | 102 | 69 | 55 |
+| M5 MacBook, ray tracing hardware | 66 | 63 | 58 |
 
 With ray tracing hardware the ground is triangles in the hardware's tree, too. The graphics card makes them from the heights, in 64 pieces, and fits only those pieces again which you or the weather have changed. That takes about 230 MB more memory. In a shader, rays go over the heights themselves.
 
@@ -298,6 +343,7 @@ With ray tracing hardware the ground is triangles in the hardware's tree, too. T
 - Only characters and movers move by themselves. Copies can be put again, and moving anything else means `phClear` and a new scene. `phBuild` takes about 0.02 seconds for 1,000 things and 2 seconds for 100,000.
 - Rain and snow are drawn in front of the scene, so mirrors don't show them, and they also fall below roofs.
 - There are no textures on materials, only the checkerboard. A model takes its colors from its picture at each corner, so fine patterns get lost.
+- All fences together have at most 6,000 posts and rails. They stay upright on slopes, and have no gates of their own: leave a gap and put a door there.
 - There is one landscape, without caves or overhangs. Only its middle, 512 x 512 metres, can be changed, and the snow outside of it is coarse.
 - Rain which runs off the hills doesn't fill rivers or lakes.
 - Faces which change shape (morph targets) are not read, and a model's see-through parts are solid.
