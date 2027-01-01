@@ -12,7 +12,7 @@ The sky, the clouds, the weather and the way characters bend come from Matthew A
 | [2_weather.bas](2_weather.bas) | A village in rain, snow and lightning | `1` to `4`: clear, overcast, rain, snow, `N`: season, `T`: an hour on, Space: ray or path tracing |
 | [3_rays.bas](3_rays.bas) | Glass, metal and lamps | Space: ray or path tracing, `T`: time, `F`: denoiser, `1` `2`: full or half size, `P`: save a picture |
 | [4_character.bas](4_character.bas) | Characters which walk, run, wave and dance, moved by compute shaders | `1` to `5`: clip, Space: stop, `M`: ray or path tracing, `C`: graphics card or processor, `B`: matrices or dual quaternions, `H`: ray tracing hardware, `F`: 60 or as many pictures as possible, `T`: time, `P`: save a picture |
-| [5_terrain.bas](5_terrain.bas) | An editor for landscapes, with a wizard for fences, walls and hedges, for the robots, carts, doors, keys and lifts in them, and the seasons going over them | The mouse, Enter: end a fence, `C`: weather cycle on or off, `L`: let the robots and carts live, `G`: walk, Space: ray or path tracing, Ctrl+Z, Ctrl+Y: undo, redo, F1: hide the controls, F5, F9: save, open, `P`: save a picture |
+| [5_terrain.bas](5_terrain.bas) | An editor for landscapes, with a wizard for fences, walls and hedges, a material editor, for the robots, carts, doors, keys and lifts in them, and the seasons going over them | The mouse, Enter: end a fence, `M`: materials, `C`: weather cycle on or off, `L`: let the robots and carts live, `G`: walk, Space: ray or path tracing, Ctrl+Z, Ctrl+Y: undo, redo, F1: hide the controls, F5, F9: save, open, `P`: save a picture |
 | [6_walk.bas](6_walk.bas) | A saved landscape from inside: walk, jump, swim, slide over frozen lakes, drive a cart, get away from robots, or fly | The mouse looks around, Tab: free the mouse, Space: jump or fly up, `F`: fly or walk, mouse wheel: how fast to fly, right button: look closer, `E`: into a cart and out, `C`: weather cycle on or off, `1` to `4`: season, `R`: rain or snow, `T`: half an hour on, `M`: ray or path tracing, F9: open another world, F1: hide the text, `P`: save a picture |
 
 Start `4_character` with the name of a model to see that instead, for example `4_character soldier.glb`, and `5_terrain` or `6_walk` with the name of a saved world. Without a name, `6_walk` asks which world to open; cancel that to see the valley which `5_terrain` starts with.
@@ -59,6 +59,7 @@ Lengths are metres. x is east, y is north and z is up. Colors and roughness go f
 | `phChecker m, r, g, b, size` | Adds squares of a second color |
 | `phGlow m, r, g, b` | Makes a material glow |
 | `phLeafy m, red` | Lets the seasons change green: 0 for grass, 1 for leaves which turn red |
+| `m = phNamed&(name$, r, g, b, rough, metal)` | A new material with a name. If there is one with this name already, it's that one as it is |
 | `phGround m` | Endless flat ground at height 0 |
 | `phBall x, y, z, radius, m` | A ball |
 | `phBox x, y, z, w, d, h, turned, m` | A box by its middle and size, turned by degrees |
@@ -69,6 +70,55 @@ Lengths are metres. x is east, y is north and z is up. Colors and roughness go f
 | `phClear` | Removes everything, to make a new scene |
 
 `phTouch&(x, y, z, r, nx, ny, nz, deep)` tells if something of the scene is within `r` of a place. Then `nx`, `ny`, `nz` points away from it, and `deep` is how far to go that way until it's only touched. This keeps a camera or a player out of walls, as [6_walk.bas](6_walk.bas) does with three balls, one above the other. Characters, movers and leaves are not in the way.
+
+`phMaterialAt&(x, y, z, dx, dy, dz, far)` tells which material a ray from `x`, `y`, `z` meets first, or -1 if nothing is as near as `far`. Then `far` says how far it is. Characters and movers count, the ground of a landscape doesn't.
+
+## Pictures on materials, and seeing through them
+
+```vb
+brick = phNamed&("brick", 1, 1, 1, 1, 0)
+phPictureOn brick, PH_COLORS, phPicture&("brick.png")
+phPictureOn brick, PH_BUMPS, phPicture&("brick_normal.png")
+phPicturesAre brick, 2, 1, 1
+phBox 0, 0, 1.5, 6, .3, 3, 0, brick
+```
+
+| Command | What it does |
+|---|---|
+| `p = phPicture&(file$)` | Reads a picture: .png, .jpg, .bmp and more. Is 0 if it can't. The same file has always the same number |
+| `phPictureOn m, what, p` | Puts it on a material. With `p` 0 it takes one away. `what` is in the list below |
+| `phPicturesAre m, metres, bumps, shades` | How wide and high its pictures are, how deep the bumps and how dark the shade. All are 1 at first |
+| `phSheer m, how, alpha, cutoff` | How it's seen through: `PH_SOLID` not at all, `PH_BLEND` by `alpha` from 0 to 1, `PH_CUTOUT` only where there is less than `cutoff` of it, as for a fence of wire on a picture |
+| `phPreset m, n` | Makes it one of 14 known ones, as gold, chrome, rubber or wax. It keeps its pictures. `phPresetName$(n)` says which one `n` is, from 1 to `PH_PRESETS` |
+| `i = phFindMaterial&(name$)` | The one with this name, or -1 |
+| `phRepaint&` | Shows changes of materials at once, without `phBuild` |
+
+| `what` | The picture says |
+|---|---|
+| `PH_COLORS` | Its color, times the material's own. Its alpha says how much of it is there, for `phSheer` |
+| `PH_BUMPS` | Bumps, as a normal map with green up |
+| `PH_SURFACE` | Green how rough and blue how metal it is, times the material's own |
+| `PH_SHADE` | Red how much of the light around gets there |
+| `PH_GLOW` | The color it glows in, times `phGlow`'s |
+
+These are the pictures .gltf files have, too. Up to 32 can be on materials at the same time, and each one becomes 1024 x 1024. They need no coordinates: a picture lies on each side of a thing as seen from there, over and over, upright on walls and with its top to the north on floors. On a ball it goes around. Triangles of a model have the places which its file gives them, if it has no picture or colors of its own.
+
+Everything about a material is in `phMat(m)`, where you can change it at any time: `.r`, `.g`, `.b`, `.rough`, `.metal`, `.er`, `.eg`, `.eb` (its glow) and `.strength` (how strong that is), `.alpha`, `.cutoff`, `.metres`, `.bumps`, `.shades`. Then call `phRepaint&`. It's true if you need `phBuild` after all, because a material got its first picture, lost its last one, or can be seen through now and couldn't before. Movers with such a material must be made again then.
+
+### The material editor
+
+Press `M` or "Materials" in `5_terrain`. Click a thing in the view, or a name in the list, and change what it's made of. All things of the same material change together. The little ball turns when you drag it, and the mouse wheel makes it brighter.
+
+- **Surface**: its color, how metal and how rough it is, and if it's solid, has holes, is a blend with what's behind, or glass
+- **Glow**: the color it glows in, and how strong
+- **Picture**: the five pictures, how big they are, how deep their bumps and how dark their shade
+- **Preset**: the 14 of `phPreset`
+
+"As it was" takes all changes of a material back, and Ctrl+Z one after the other. "Copy as code" puts the lines which make this material onto the clipboard, for your own programs.
+
+Materials are saved with the world. Their pictures are copied into a folder `pictures` beside it, so take that along when you move it. `6_walk` shows them, too. If a picture is missing the world opens without it, and keeps its line for the next time.
+
+[preview.bm](preview.bm) has the ball: `phPreview image, m, shape, yaw, pitch, bright` draws a material on a ball (0), a cube (1) or a plate (2) into any image, without the graphics card. `phMaterialCode$(m)` are the lines.
 
 ## Models and characters
 
@@ -172,7 +222,7 @@ phBuild
 
 After changing `land.height`, `land.size` (metres from hill to hill), `land.seed`, `land.seaOn` or `land.sea` (its level) call `phTerrain`.
 
-[worlds.bi](worlds.bi) and [worlds.bm](worlds.bm) have what `5_terrain.bas` and `6_walk.bas` share: the trees, rocks and houses, the fences, the weather cycle, and worlds as text. A program which includes them can open a saved world with `makeKits` and then `worldFrom _READFILE$("my.world")`.
+[worlds.bi](worlds.bi) and [worlds.bm](worlds.bm) have what `5_terrain.bas` and `6_walk.bas` share: the trees, rocks and houses, the fences, the weather cycle, and worlds as text. A program which includes them can open a saved world with `makeKits` and then `readWorld "my.world"`.
 
 ### Footprints, wheel marks and rings
 
@@ -342,10 +392,13 @@ With ray tracing hardware the ground is triangles in the hardware's tree, too. T
 - Things which glow through `phGlow` light others only with bounces, which is noisy when they are small. Use `phLampBall` for lamps.
 - Only characters and movers move by themselves. Copies can be put again, and moving anything else means `phClear` and a new scene. `phBuild` takes about 0.02 seconds for 1,000 things and 2 seconds for 100,000.
 - Rain and snow are drawn in front of the scene, so mirrors don't show them, and they also fall below roofs.
-- There are no textures on materials, only the checkerboard. A model takes its colors from its picture at each corner, so fine patterns get lost.
+- A model takes its colors from its own picture at each corner, so fine patterns get lost. Pictures of materials don't show on such a model.
+- The ground of a landscape isn't made of materials, so it can't have pictures.
+- Bumps are only light and shade: outlines stay flat. Pictures on round things made of triangles have seams where their sides change. A ball with holes casts the shadow of a whole one.
+- After about six faces which can be seen through, one behind the other, the picture ends. A pane has two.
 - All fences together have at most 6,000 posts and rails. They stay upright on slopes, and have no gates of their own: leave a gap and put a door there.
 - There is one landscape, without caves or overhangs. Only its middle, 512 x 512 metres, can be changed, and the snow outside of it is coarse.
 - Rain which runs off the hills doesn't fill rivers or lakes.
-- Faces which change shape (morph targets) are not read, and a model's see-through parts are solid.
+- Faces which change shape (morph targets) are not read, and a model's see-through parts are solid until you call `phSheer` for their material. `phMatName(m)` is its name in the file.
 - Robots find their way around a tree or a corner by trying, so walls can keep them out for good. They make no sounds, and neither does anything else.
 - While characters or movers move within 50 metres of the camera, path tracing can't gather light for long, so it's rougher than for a still scene.

@@ -35,6 +35,7 @@ These are new, but follow how TorquePhoton does it or use its numbers.
 | How robots, carts, doors, keys, lifts, birds and fish behave in `life.bm` | World Builder's `ENEMY.BI`, `VEHICLE.BI`, `MOVER.BI`, `PICKUP.BI`, `DANGER.BI`, `WALK.BI` and `LIFE.BI` |
 | How the cart, the door, the key and the lift look in `life.bm` | World Builder's `make-cart.py` and `make-assets.py` |
 | Footprints and wheel marks in `terrain.bm`, and their shapes in `land.glsl` | World Builder's `FOOT.BI` |
+| The material editor on a page of `5_terrain.bas`, the 14 presets in `photon.bm`, and the preview in `preview.bm` with its studio, lamp and shapes | BASV's `ide/material-editor.js`, and World Builder's `MATEDIT.BI` for changing all things of a material together and saving that with the world |
 | Fences in `fence.bm` and their wizard in `5_terrain.bas`: their kinds and numbers, posts from point to point, rails up and down the hills | World Builder's `FENCE.BI`, TorquePhoton's `fenceLine.cpp` and its Fences wizard in `terrainShapeTools.ed.tscript` |
 
 All of BASV's World Builder was committed by Matthew A Motsinger, too. `robot.glb` is its robot, copied as it is: its `make-robot.py` made it. It's from BASV's commit `b0f01308e`.

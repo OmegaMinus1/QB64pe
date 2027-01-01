@@ -20,9 +20,14 @@ vec3 toScreen(vec3 c) { return pow(max(c, 0.0), vec3(1.0 / 2.2)); }
 #endif
 uniform samplerBuffer nodeTex;    // 2 each: low corner, first child or thing; high corner, how many things (0: a branch)
 uniform samplerBuffer thingTex;   // 6 each: corner a, material; b - a, kind; c - a, smooth; the three normals, colour
-                                  // kind: 1 a ball, 2 glass, 4 moves
+                                  // kind: 1 a ball, 2 glass, 4 moves, 8 can be seen through
+                                  // smooth: 1 has normals, 2 a corner's colour is its place on pictures instead
 uniform samplerBuffer beforeTex;  // 3 each: the triangles which move, in the last frame
-uniform samplerBuffer matTex;     // 4 each: colour, roughness; glow, metal; second colour, checker size; glass, leafy
+uniform samplerBuffer matTex;     // 7 each: colour, roughness; glow, metal; second colour, checker size; glass, leafy, is there
+                                  // more, how much it glows; alpha, 1 cut out or 2 blended, cutoff, bumps; its pictures:
+                                  // colour, normals, surface, shade; the one for its glow, how much shade, metres of a picture
+uniform sampler2DArray pictureTex;
+uniform int sheerThere;           // are there things of kind 8?
 uniform sampler2D oldAccumTex;
 uniform sampler2D oldGuideTex;
 uniform sampler2D oldAlbedoTex;
@@ -61,8 +66,66 @@ float rnd(int dim)
 
 //--- Finding what a ray meets --------------------------------------------------
 bool glassBlocks = false;    // for shadow rays: glass stops them
+bool sheerOnly = false;      // the hardware's walk only looks for what can be seen through
+float dice = 2.0;            // a shadow ray gets by that where less of it is there than this number, chosen by chance
 bool landToo = false;        // the hardware's walk looks for the ground, too
 int landFound = 0;           // and this is what it met of it, as landWalk says it
+// The pictures of a material repeat every so many metres. Each corner has its place on them, in millimetres, in one number
+// (see phMap in photon.bm). Balls have theirs as a globe has.
+const float PICTURE = 1024.0;     // pixels
+vec2 unpackPlace(float w)
+{
+   uint n = floatBitsToUint(w);
+   n = n >= 0x80000000u ? n - 0x01800000u : n - 0x00800000u;
+   return vec2(float(n & 65535u), float(n >> 16)) * 0.001;
+}
+// Where thing i was hit on its pictures, and which way their right side and their top are. False if it has no place there.
+bool placeOn(int i, vec2 uv, vec3 P, float metres, out vec2 at, out vec3 right, out vec3 top)
+{
+   vec4 a = texelFetch(thingTex, i * 6), b = texelFetch(thingTex, i * 6 + 1), c = texelFetch(thingTex, i * 6 + 2);
+   if ((int(b.w) & 1) == 1)
+   {
+      vec3 n = normalize(P - a.xyz);
+      float girth = max(floor(6.2831853 * b.x / metres + 0.5), 1.0) * metres;      // a whole number of them, or there is a seam
+      at = vec2((atan(n.y, n.x) + c.y) / 6.2831853 * girth, asin(clamp(n.z, -1.0, 1.0)) * b.x);
+      right = normalize(vec3(-n.y, n.x + 1e-6, 0.0));
+      top = cross(n, right);
+      return true;
+   }
+   if (c.w < 1.5)
+      return false;
+   vec2 pa = unpackPlace(texelFetch(thingTex, i * 6 + 3).w);
+   vec2 pb = unpackPlace(texelFetch(thingTex, i * 6 + 4).w) - pa, pc = unpackPlace(texelFetch(thingTex, i * 6 + 5).w) - pa;
+   at = pa + pb * uv.x + pc * uv.y;
+   float turned = pb.x * pc.y - pb.y * pc.x < 0.0 ? -1.0 : 1.0;
+   right = normalize((b.xyz * pc.y - c.xyz * pb.y) * turned + vec3(1e-9));
+   top = normalize((c.xyz * pb.x - b.xyz * pc.x) * turned + vec3(1e-9));
+   return true;
+}
+vec4 pictureAt(float which, vec2 at, float blur) { return textureLod(pictureTex, vec3(at, which - 1.0), blur); }
+
+// How much of a material is there, with m4 its fifth row and alpha what its picture says, too
+float alphaOf(vec4 m4, float alpha)
+{
+   return m4.y < 0.5 ? 1.0 : m4.y < 1.5 ? step(m4.z, alpha * m4.x) : clamp(alpha * m4.x, 0.0, 1.0);
+}
+
+// How much of thing i is there where a ray meets it, for those of kind 8. The same as in closest, but no more than shadows
+// need: a second look at everything placeOn does would make the whole tracer a third slower. Balls have no holes here.
+float sheerAt(int i, vec4 a, bool ball, vec2 uv)
+{
+   int m = int(a.w) * 7;
+   vec4 m4 = texelFetch(matTex, m + 4);
+   float alpha = 1.0, colors = texelFetch(matTex, m + 5).x;
+   if (colors > 0.0 && !ball)
+   {
+      vec2 pa = unpackPlace(texelFetch(thingTex, i * 6 + 3).w);
+      vec2 pb = unpackPlace(texelFetch(thingTex, i * 6 + 4).w) - pa, pc = unpackPlace(texelFetch(thingTex, i * 6 + 5).w) - pa;
+      vec2 at = (pa + pb * uv.x + pc * uv.y) / texelFetch(matTex, m + 6).z;
+      alpha = pictureAt(colors, vec2(at.x, -at.y), 1.0).a;
+   }
+   return alphaOf(m4, alpha);
+}
 #ifndef HARDWARE             // metaltrace.h has its own walk
 float boxEntry(int node, vec3 o, vec3 inv, float tMax)
 {
@@ -93,6 +156,8 @@ bool meets(int i, vec3 o, vec3 d, float tMin, inout float t, inout vec2 uv, bool
       if (n <= tMin) n = -h + s;
       if (n <= tMin || n >= t)
          return false;
+      if (shadow && (kind & 8) != 0 && sheerAt(i, a, true, uv) < dice)
+         return false;
       t = n;
       return true;
    }
@@ -106,6 +171,8 @@ bool meets(int i, vec3 o, vec3 d, float tMin, inout float t, inout vec2 uv, bool
    vec3 q = cross(s, b.xyz);
    float v = dot(d, q), n = dot(e2, q);
    if (u < 0.0 || v < 0.0 || u + v > 1.0 || n <= tMin || n >= t)
+      return false;
+   if (shadow && (kind & 8) != 0 && sheerAt(i, a, false, vec2(u, v)) < dice)
       return false;
    t = n;
    uv = vec2(u, v);
@@ -182,6 +249,24 @@ bool blocked(vec3 o, vec3 d, float dist)
 #endif
    bool met = walk(o, d, 0.0, t, uv, true) >= 0;
    landToo = false;
+#ifdef HARDWARE
+   if (!met && sheerThere != 0)
+   {
+      float from = 0.0;
+      sheerOnly = true;
+      for (int k = 0; k < 6 && !met; k++)
+      {
+         t = dist;
+         int i = walk(o, d, from, t, uv, false);
+         if (i < 0)
+            break;
+         vec4 a = texelFetch(thingTex, i * 6);
+         met = sheerAt(i, a, (int(texelFetch(thingTex, i * 6 + 1).w) & 1) == 1, uv) >= dice;
+         from = t + 0.001 + t * 2e-6;
+      }
+      sheerOnly = false;
+   }
+#endif
    return met;
 }
 
@@ -197,6 +282,7 @@ bool underSky(vec3 P, bool first, float t)
    if (landShape.w > 0.0)
       up = 30.0;
 #endif
+   dice = 2.0;                      // all of it lets snow by, as glass does
    return walk(P, vec3(0.0, 0.0, 1.0), 0.0, up, uv, true) < 0;
 }
 
@@ -207,6 +293,7 @@ struct Surface
    bool inside;         // seen from behind
    vec3 color, glow;
    float rough, metal, glass;
+   float alpha, shade;  // how much of it is there, and how much of the light around gets to it
    int lamp;            // which lamp, or -1
 };
 
@@ -216,11 +303,14 @@ vec3 unpackColor(float w)
    uint c = uint(max(w - 1.0, 0.0));
    return vec3(c & 255u, (c >> 8) & 255u, (c >> 16) & 255u) / 255.0;
 }
+
 // How far what the camera sees has moved since the last frame
 vec3 hasMoved;
 bool isMover;      // it's part of something which can
+bool guided;       // what the camera sees is already known, though the ray went on through it
 
-bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
+// from: how far along the ray it begins
+bool closest(vec3 o, vec3 d, float from, bool first, out float t, out Surface s)
 {
    vec2 uv;
    t = FAR;
@@ -231,7 +321,7 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
    int land = landWalk(o, d, t);
 #endif
 #endif
-   int i = walk(o, d, 0.0, t, uv, false);
+   int i = walk(o, d, from, t, uv, false);
 #ifdef LAND
 #ifdef HARDWARE
    int land = landToo ? landFound : 0;
@@ -244,10 +334,12 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
 #endif
 #endif
    int m;
+   bool ground = false;
    float hue = 0.0;          // a tree's own, 1 to 2
    vec3 painted = vec3(-1.0);
    s.lamp = -1;
-   if (first)
+   s.alpha = s.shade = 1.0;
+   if (first && !guided)
    {
       hasMoved = vec3(0.0);
       isMover = false;
@@ -268,6 +360,7 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
    {
       t = -o.z / d.z;
       i = 0;
+      ground = true;
       m = groundMat;
       s.P = vec3((o + d * t).xy, 0.0);
       s.Ng = s.N = vec3(0.0, 0.0, 1.0);
@@ -295,11 +388,12 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
          if (c.w > 0.0)
          {
             vec4 n0 = texelFetch(thingTex, i * 6 + 3), n1 = texelFetch(thingTex, i * 6 + 4), n2 = texelFetch(thingTex, i * 6 + 5);
-            s.N = normalize(n0.xyz * (1.0 - uv.x - uv.y) + n1.xyz * uv.x + n2.xyz * uv.y);
-            if (n0.w > 0.0)
+            if (c.w != 2.0)
+               s.N = normalize(n0.xyz * (1.0 - uv.x - uv.y) + n1.xyz * uv.x + n2.xyz * uv.y);
+            if (c.w < 1.5 && n0.w > 0.0)
                painted = unpackColor(n0.w) * (1.0 - uv.x - uv.y) + unpackColor(n1.w) * uv.x + unpackColor(n2.w) * uv.y;
          }
-         if (first && sceneMoves != 0 && int(b.w) >= 4)
+         if (first && !guided && sceneMoves != 0 && (int(b.w) & 4) != 0)
          {
             vec3 a0 = texelFetch(beforeTex, i * 3).xyz;
             isMover = true;
@@ -311,11 +405,12 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
       if (dot(s.N, s.Ng) < 0.0) s.N = -s.N;
    }
 
-   vec4 m0 = texelFetch(matTex, m * 4), m1 = texelFetch(matTex, m * 4 + 1);
-   vec4 m2 = texelFetch(matTex, m * 4 + 2), m3 = texelFetch(matTex, m * 4 + 3);
-   vec3 c = painted.x >= 0.0 ? painted : m0.rgb;
+   m *= 7;
+   vec4 m0 = texelFetch(matTex, m), m1 = texelFetch(matTex, m + 1);
+   vec4 m2 = texelFetch(matTex, m + 2), m3 = texelFetch(matTex, m + 3);
+   vec3 c = painted.x >= 0.0 ? painted * m0.rgb : m0.rgb;
    s.rough = m0.w;
-   s.glow = m1.rgb;
+   s.glow = m1.rgb * m3.w;
    s.metal = m1.w;
    s.glass = m3.x;
    if (m2.w > 0.0)
@@ -326,6 +421,42 @@ bool closest(vec3 o, vec3 d, bool first, out float t, out Surface s)
       float fine = first ? t * camRight.w / passSize.x / (m2.w * max(dot(s.Ng, -d), 0.02)) : 0.2;
       float two = float((k.x + k.y + k.z) & 1);
       c = mix(c, m2.rgb, mix(two, 0.5, clamp(fine * 3.0 - 0.5, 0.0, 1.0)));
+   }
+   if (m3.z > 0.0)
+   {
+      vec4 m4 = texelFetch(matTex, m + 4), m5 = texelFetch(matTex, m + 5), m6 = texelFetch(matTex, m + 6);
+      vec2 at = s.P.xy;
+      vec3 right = vec3(1.0, 0.0, 0.0), top = vec3(0.0, 1.0, 0.0);
+      float alpha = 1.0;
+      if (dot(m5, vec4(1.0)) + m6.x > 0.0 && (ground || placeOn(i, uv, s.P, m6.z, at, right, top)))
+      {
+         // the farther away, the smaller the copy of the picture that's read
+         float wide = first ? t * camRight.w * 2.0 / passSize.x / sqrt(max(abs(dot(s.Ng, d)), 0.02)) : 0.004 + t * 0.01;
+         float blur = max(log2(wide / m6.z * PICTURE) - 0.4, 0.0);
+         at = vec2(at.x, -at.y) / m6.z;
+         if (m5.x > 0.0)
+         {
+            vec4 p = pictureAt(m5.x, at, blur);
+            c *= p.rgb;
+            alpha = p.a;
+         }
+         if (m5.y > 0.0)
+         {
+            vec3 n = pictureAt(m5.y, at, blur).xyz * 2.0 - 1.0;
+            s.N = normalize((right * n.x + top * n.y) * m4.w + s.N * max(n.z, 0.05));
+         }
+         if (m5.z > 0.0)
+         {
+            vec4 p = pictureAt(m5.z, at, blur);
+            s.rough *= p.g;
+            s.metal *= p.b;
+         }
+         if (m5.w > 0.0)
+            s.shade = 1.0 + m6.y * (pictureAt(m5.w, at, blur).r - 1.0);
+         if (m6.x > 0.0)
+            s.glow *= toLinear(pictureAt(m6.x, at, blur).rgb);
+      }
+      s.alpha = alphaOf(m4, alpha);
    }
 #ifdef LAND
    vec4 cover = snowCover;
@@ -451,6 +582,7 @@ vec3 directLight(Surface s, Lobe l, vec3 V, int dim)
       vec3 f = turn(s, l, V, L, pdf) * PI * phSunLight() * lightDir.w;
       if (cloudsOn != 0)
          f *= cloudShadowAt(s.P);
+      dice = rnd(1000 + dim);
       if (max(f.x, max(f.y, f.z)) > 1e-5 && !blocked(from, L, FAR))
          sum += f;
    }
@@ -471,6 +603,7 @@ vec3 directLight(Surface s, Lobe l, vec3 V, int dim)
             float h = dot(to, L), d = h - sqrt(max(lamps[i].w * lamps[i].w - (dot(to, to) - h * h), 0.0));
             // Path tracing finds the way through glass by itself, so it mustn't count here, too
             glassBlocks = traceMode == 2;
+            dice = rnd(1001 + dim);
             if (!blocked(from, L, d - 0.01))
                sum += f * lampColors[i].rgb / here * (traceMode == 2 ? here / (here + pdf) : 1.0);
             glassBlocks = false;
@@ -486,32 +619,40 @@ vec3 path(vec3 o, vec3 d, out vec4 guide, out vec4 albedo)
 {
    vec3 thr = vec3(1.0), rad = vec3(0.0);
    float pdf = -1.0;           // how likely the last bounce was; -1: a mirror or glass, or the camera
-   float gone = 0.0;           // how far the first ray went
-   bool first = true;          // nothing but clear glass so far
+   float from = 0.0;           // how far this ray has already gone, through what it can be seen through
+   bool first = true;          // the camera sees straight what comes next
    int diffuse = 0;
    guide = vec4(0.0, 0.0, 0.0, -1.0);
    albedo = vec4(1.0, 1.0, 1.0, 0.0);
    int solid = 0;
+   guided = false;
    for (int bounce = 0; bounce <= maxBounces + 6; bounce++)
    {
       float t;
       Surface s;
-      int dim = 2 + bounce * 10;
-      if (!closest(o, d, bounce == 0, t, s))
+      int dim = 2 + bounce * 10, later = first ? 0 : 1;
+      if (!closest(o, d, from, first, t, s))
       {
          vec3 sky = phSky(d, pdf < 0.0 && solid == 0);
-         if (bounce > 0 && cloudsOn != 0)
+         if (guided && cloudsOn != 0)
          {
             vec4 c = cloudSkyAt(d);
             sky = sky * c.a + c.rgb;
          }
-         rad += clampLight(thr * sky, bounce);
+         rad += clampLight(thr * sky, later);
          break;
       }
-      if (bounce == 0)
+      bool through = s.alpha < 1.0 && rnd(dim + 9) >= s.alpha;
+      if (!guided && (!through || s.alpha > 0.0))
       {
+         guided = true;
          guide = vec4(s.N, t);
          albedo.a = log2(1.0 + luminance(s.lamp >= 0 ? lampColors[s.lamp].rgb : s.glow));
+      }
+      if (through)
+      {
+         from = t + 0.001 + t * 2e-6;
+         continue;
       }
       vec3 V = -d;
 
@@ -526,10 +667,10 @@ vec3 path(vec3 o, vec3 d, out vec4 guide, out vec4 albedo)
          }
          else if (traceMode == 1 && solid > 0)
             w = 0.0;
-         rad += clampLight(thr * lampColors[s.lamp].rgb * w, bounce);
+         rad += clampLight(thr * lampColors[s.lamp].rgb * w, later);
          break;
       }
-      rad += clampLight(thr * s.glow, bounce);
+      rad += clampLight(thr * s.glow, later);
 
       float eps = 0.002 + t * 2e-6 + 1e-6 * length(s.P);
       if (s.glass > 0.0)
@@ -556,20 +697,22 @@ vec3 path(vec3 o, vec3 d, out vec4 guide, out vec4 albedo)
             o = s.P - s.Ng * eps;
          }
          pdf = -1.0;
+         from = 0.0;
+         first = false;
          continue;
       }
 
       Lobe l = lobeOf(s);
-      if (solid == 0 && bounce == 0)
+      if (first)
          albedo.rgb = mix(s.color, l.f0, s.metal);
-      rad += clampLight(thr * directLight(s, l, V, dim + 4), bounce);
+      rad += clampLight(thr * directLight(s, l, V, dim + 4), later);
       if (solid++ >= maxBounces)
       {
          // Ray tracing stops here: the rest of the light is the sky's mean, as if some of it were in the way
          if (traceMode == 1)
          {
             vec3 mirrored = SKY_VIEW(atmoSkyViewUV(reflect(d, s.N))).rgb;
-            rad += clampLight(thr * mix(s.color * phSkyLight() * (0.3 + 0.3 * s.N.z), l.f0 * mirrored * 0.7, s.metal), bounce);
+            rad += clampLight(thr * s.shade * mix(s.color * phSkyLight() * (0.3 + 0.3 * s.N.z), l.f0 * mirrored * 0.7, s.metal), later);
          }
          break;
       }
@@ -588,7 +731,7 @@ vec3 path(vec3 o, vec3 d, out vec4 guide, out vec4 albedo)
       vec3 f = turn(s, l, V, L, pdf);
       if (pdf <= 1e-6)
          break;
-      thr *= f / pdf;
+      thr *= f / pdf * s.shade;
       if (solid > 2)
       {
          // Dim paths end early by chance, and the rest weigh more
@@ -599,6 +742,8 @@ vec3 path(vec3 o, vec3 d, out vec4 guide, out vec4 albedo)
       }
       o = s.P + s.Ng * eps;
       d = L;
+      from = 0.0;
+      first = false;
    }
    if (!(luminance(rad) >= 0.0 && luminance(rad) < 1e6))
       rad = vec3(0.0);          // one broken number would stay in the average for good

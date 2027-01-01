@@ -46,13 +46,14 @@ struct Pool {
 };
 
 struct Grid { unsigned long w, h, d; };
+struct Region { unsigned long x, y, z, w, h, d; };
 struct TreeSizes { unsigned long tree, build, refit; };
 struct F4 { float x, y, z, w; };
 struct Thing { F4 a, b, c, n[3]; };
 struct Instance { float turn[4][3]; uint32_t options, mask, table, tree; };
 struct Uniform { std::string type; int slot, many; };
 struct Group { // things with a tree of their own
-    int kind, actor;  // 1 balls, 2 glass; the character, or -1
+    int kind, actor;  // 1 balls, 2 glass, 8 can be seen through; the character, or -1
     std::vector<uint32_t> things;
     id tree = nil, scratch = nil, desc = nil, shape = nil;
 };
@@ -79,6 +80,16 @@ inline std::vector<F4> values;
 inline std::vector<std::string> textureNames, bufferNames;
 inline std::string error;
 inline double milliseconds;
+
+inline id pictures; // of the materials, in layers
+inline void makePictures(int size, int count) {
+    id t = call(id(objc_getClass("MTLTextureDescriptor")), "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", 80ul, (unsigned long)size,
+                (unsigned long)size, size > 1); // blue, green, red and alpha
+    call<void>(t, "setTextureType:", 3ul);
+    call<void>(t, "setArrayLength:", (unsigned long)count);
+    drop(pictures);
+    pictures = call(device, "newTextureWithDescriptor:", t);
+}
 
 inline bool failed(const char *what, id e) {
     error = what;
@@ -110,6 +121,10 @@ using namespace metal::raytracing;
 #define frac fract
 constexpr sampler linearly(filter::linear, s_address::repeat, t_address::clamp_to_edge);
 inline float4 textureLod(texture2d<float> t, float2 uv, float lod) { return t.sample(linearly, uv, level(0.0)); }
+constexpr sampler tiled(filter::linear, mip_filter::linear, address::repeat);
+inline float4 textureLod(texture2d_array<float> t, float3 at, float lod) { return t.sample(tiled, at.xy, uint(at.z + 0.5), level(lod)); }
+inline float atan(float y, float x) { return atan2(y, x); }
+inline uint floatBitsToUint(float f) { return as_type<uint>(f); }
 inline float4 texelFetch(texture2d<float> t, int2 p, int lod) { return t.read(uint2(p)); }
 inline float4 texelFetch(device const float4 *b, int i) { return b[i]; }
 inline bool2 lessThan(float2 a, float2 b) { return a < b; }
@@ -236,7 +251,8 @@ int walk(float3 o, float3 d, float tMin, thread float &t, thread float2 &uv, boo
 {
    uv = 0.0;
    landFound = 0;
-   uint mask = nodeCount == 0 ? 0 : shadow && !glassBlocks ? 1 : 3;     // glass has 2 as its mask, the ground 4
+   // glass has 2 as its mask, the ground 4, and what can be seen through 8
+   uint mask = nodeCount == 0 ? 0 : sheerOnly ? 8 : !shadow ? 11 : glassBlocks ? 3 : 1;
    if (landToo)
       mask |= 4;
    if (mask == 0)
@@ -301,6 +317,12 @@ inline std::string translate(const std::string &glsl) {
                 const std::string at = std::to_string(textureNames.size());
                 body += "texture2d<float> " + name + ";\n";
                 args += "   texture2d<float> " + name + " [[texture(" + at + ")]],\n";
+                set += ", " + name + "(" + name + "_)", given += ", " + name;
+                textureNames.push_back(name);
+                uniforms[name] = {"texture", 0, 0};
+            } else if (b == "sampler2DArray") {
+                body += "texture2d_array<float> " + name + ";\n";
+                args += "   texture2d_array<float> " + name + " [[texture(" + std::to_string(textureNames.size()) + ")]],\n";
                 set += ", " + name + "(" + name + "_)", given += ", " + name;
                 textureNames.push_back(name);
                 uniforms[name] = {"texture", 0, 0};
@@ -394,18 +416,18 @@ inline bool buildTrees() {
     clearTrees();
     // balls come first, as ballHit has a list of only them
     const int still = thingCount - moverCount;
-    for (int kind : {1, 3, 0, 2}) {
+    for (int kind : {1, 3, 9, 0, 2, 8}) {
         Group g{kind, -1, {}};
         for (int i = 0; i < still; i++)
-            if ((int(things[i].b.w) & 3) == kind)
+            if ((int(things[i].b.w) & 11) == kind)
                 g.things.push_back(i);
         groups.push_back(g);
     }
     for (size_t a = 0; a < actors.size(); a++)
-        for (int kind : {0, 2}) {
+        for (int kind : {0, 2, 8}) {
             Group g{kind, (int)a, {}};
             for (int i = actors[a].thing; i < actors[a].thing + actors[a].things; i++)
-                if ((int(things[i].b.w) & 2) == kind)
+                if ((int(things[i].b.w) & 10) == kind)
                     g.things.push_back(i);
             groups.push_back(g);
         }
@@ -483,7 +505,7 @@ inline void makeOver() {
         instances.push_back(n), trees.push_back(tree);
     };
     for (const Group &g : groups)
-        add(g.tree, g.kind & 2 ? 2 : 1, 1); // 1: seen from both sides
+        add(g.tree, g.kind & 10 ? g.kind & 10 : 1, 1); // 1: seen from both sides
     for (int i = 0; i < PIECES; i++)
         if (pieces[i].tree && pieces[i].shown) {
             add(pieces[i].tree, 4, 0);
@@ -691,6 +713,7 @@ inline bool prepare(const char *glsl) {
     raiser = call(device, "newComputePipelineStateWithFunction:error:", raise, &e);
     if (!skinner || !filler || !raiser)
         return failed("Metal shader", e);
+    makePictures(1, 1);
     drop(d), drop(t), drop(main), drop(hit), drop(skin), drop(fill), drop(raise), drop(library);
     return true;
 }
@@ -744,13 +767,39 @@ inline void phmScene(uintptr_t thingsAt, int32_t count, int32_t movers, uintptr_
     phm::actors.clear();
     for (id *b : {&phm::mats, &phm::thingsNow, &phm::thingsBefore, &phm::moved, &phm::movers, &phm::corners, &phm::influences})
         phm::drop(*b);
-    phm::mats = phm::buffer((const void *)matsAt, matCount * 64ul);
+    phm::mats = phm::buffer((const void *)matsAt, matCount * 112ul);
     phm::thingsNow = phm::buffer(t, count * 96ul);
     phm::thingsBefore = phm::buffer(nullptr, movers ? count * 48ul : 0);
     phm::moved = phm::buffer(nullptr, corners * 32ul);
     phm::movers = phm::buffer(w, movers * 16ul);
     phm::corners = phm::buffer(nullptr, corners * 32ul), phm::influences = phm::buffer(nullptr, influences * 8ul);
     phm::rebuild = true;
+}
+// Other materials for the same scene
+inline void phmMats(uintptr_t matsAt, int32_t matCount) {
+    phm::Pool pool;
+    phm::drop(phm::mats); // the graphics card keeps the last ones as long as it needs them
+    phm::mats = phm::buffer((const void *)matsAt, matCount * 112ul);
+}
+// Room for the pictures of materials, all of them as big; then each of them; and -1 when that's all
+inline void phmPictures(int32_t size, int32_t count) {
+    phm::Pool pool;
+    phm::makePictures(count > 0 ? size : 1, std::max(count, 1));
+}
+inline void phmPicture(int32_t which, uintptr_t pixels) {
+    phm::Pool pool;
+    const unsigned long size = phm::call<unsigned long>(phm::pictures, "width");
+    if (which >= 0) {
+        phm::call<void>(phm::pictures, "replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:", phm::Region{0, 0, 0, size, size, 1}, 0ul,
+                        (unsigned long)which, (const void *)pixels, size * 4, size * size * 4);
+        return;
+    }
+    if (size == 1)
+        return;
+    id commands = phm::call(phm::queue, "commandBuffer"), e = phm::call(commands, "blitCommandEncoder"); // and smaller and smaller copies
+    phm::call<void>(e, "generateMipmapsForTexture:", phm::pictures);
+    phm::call<void>(e, "endEncoding");
+    phm::call<void>(commands, "commit");
 }
 // A character: its triangles, and its model's corners and influences, which go to a place of their own
 inline void phmActor(int32_t thing, int32_t things, int32_t corner, int32_t corners, uintptr_t cornersAt, int32_t influence, int32_t influences,
@@ -858,7 +907,7 @@ inline int32_t phmTrace(int32_t now, int32_t w, int32_t h) {
                                                {"cloudSkyTex", 4},      {"oldAccumTex", old}, {"oldGuideTex", old + 1}, {"oldAlbedoTex", old + 2}};
     for (int i = 0; i < textures; i++) {
         const auto p = places.find(textureNames[i]);
-        call<void>(e, "setTexture:atIndex:", surfaceTex[p == places.end() ? 0 : p->second], (unsigned long)i);
+        call<void>(e, "setTexture:atIndex:", textureNames[i] == "pictureTex" ? pictures : surfaceTex[p == places.end() ? 0 : p->second], (unsigned long)i);
     }
     for (int i = 0; i < 3; i++)
         call<void>(e, "setTexture:atIndex:", surfaceTex[5 + now * 3 + i], (unsigned long)(textures + i));
@@ -879,6 +928,9 @@ inline int32_t phmStart(const char *) { return 0; }
 inline const char *phmError() { return "No ray tracing hardware for Photon here"; }
 inline int32_t phmShare(int32_t, int32_t, int32_t, int32_t) { return 0; }
 inline void phmScene(uintptr_t, int32_t, int32_t, uintptr_t, int32_t, int32_t, uintptr_t, int32_t) {}
+inline void phmMats(uintptr_t, int32_t) {}
+inline void phmPictures(int32_t, int32_t) {}
+inline void phmPicture(int32_t, uintptr_t) {}
 inline void phmActor(int32_t, int32_t, int32_t, int32_t, uintptr_t, int32_t, int32_t, uintptr_t, int32_t) {}
 inline void phmMove(uintptr_t, int32_t, int32_t, int32_t) {}
 inline void phmLand(uintptr_t, int32_t, int32_t, int32_t) {}

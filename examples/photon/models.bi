@@ -4,6 +4,7 @@
 $INCLUDEONCE
 $ASSIMP
 $LET PH_MODELS = 1
+REDIM SHARED phBoneRows(0) AS SINGLE 'where all bones and movers are in the picture
 
 $EMBED:'./shaders/skin.glsl','phSskin'
 $EMBED:'./shaders/fill.glsl','phSfill'
@@ -20,6 +21,7 @@ DECLARE LIBRARY "./models"
     FUNCTION pmClipName$ (BYVAL model AS LONG, BYVAL clip AS LONG)
     FUNCTION pmClipLength! (BYVAL model AS LONG, BYVAL clip AS LONG)
     FUNCTION pmMaterial! (BYVAL model AS LONG, BYVAL material AS LONG, BYVAL which AS LONG)
+    FUNCTION pmMaterialName$ (BYVAL model AS LONG, BYVAL material AS LONG)
     SUB pmPose (BYVAL model AS LONG, BYVAL clip AS LONG, BYVAL seconds AS DOUBLE, BYVAL clip2 AS LONG, BYVAL seconds2 AS DOUBLE, BYVAL mix AS SINGLE, BYVAL dual AS LONG, BYVAL x AS SINGLE, BYVAL y AS SINGLE, BYVAL z AS SINGLE, BYVAL turned AS SINGLE, BYVAL size AS SINGLE, BYVAL lean AS SINGLE, BYVAL bones AS _OFFSET)
     FUNCTION pmRigid& (BYVAL model AS LONG)
     FUNCTION pmStand& (BYVAL row AS _OFFSET, BYVAL onto AS _OFFSET, BYVAL x AS SINGLE, BYVAL y AS SINGLE, BYVAL z AS SINGLE, BYVAL turned AS SINGLE, BYVAL pitch AS SINGLE, BYVAL roll AS SINGLE, BYVAL size AS SINGLE)

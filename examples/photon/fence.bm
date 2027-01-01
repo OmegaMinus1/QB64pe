@@ -114,9 +114,9 @@ SUB phFenceKits
     DIM AS LONG o, i, wood, iron, stony, cap, green(1)
     DIM AS SINGLE a, x, z
     ERASE phFenceLook
-    wood = phMaterial&(.4, .3, .21, .9, 0): iron = phMaterial&(.55, .57, .6, .4, .8)
-    stony = phMaterial&(.55, .53, .49, .9, 0): cap = phMaterial&(.33, .31, .29, .85, 0)
-    green(0) = phMaterial&(.13, .28, .1, .85, 0): green(1) = phMaterial&(.17, .33, .12, .85, 0)
+    wood = phNamed&("fence wood", .4, .3, .21, .9, 0): iron = phNamed&("fence iron", .55, .57, .6, .4, .8)
+    stony = phNamed&("stone", .55, .53, .49, .9, 0): cap = phNamed&("stone cap", .33, .31, .29, .85, 0)
+    green(0) = phNamed&("hedge 1", .13, .28, .1, .85, 0): green(1) = phNamed&("hedge 2", .17, .33, .12, .85, 0)
     'all of them are about 1 wide, 1 long and 1 high, as phPutFences makes them as big as they must be
     o = phObject&: phBox 0, 0, .47, 1, 1, .94, 0, wood 'with a point on top, for the rain to run off
     FOR i = 0 TO 3

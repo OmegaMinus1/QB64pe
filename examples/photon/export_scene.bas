@@ -41,7 +41,7 @@ FOR f = 0 TO FRAMES
     phPlace who(0), SIN(a * 1.32 / 1.7) * 1.7, -.6 - COS(a * 1.32 / 1.7) * 1.7, 0, -90 - _R2D(a * 1.32 / 1.7)
     phPlay who(0), 1, a: phPlay who(1), 4, a: phPlay who(2), 3, a
     FOR i = 0 TO 2
-        pmPose model, phActor(i).clip, phActor(i).seconds, -1, 0, 0, 0, phActor(i).x, phActor(i).y, phActor(i).z, phActor(i).turned, size, _OFFSET(bones(phActor(i).firstBone * 12))
+        pmPose model, phActor(i).clip, phActor(i).seconds, -1, 0, 0, 0, phActor(i).x, phActor(i).y, phActor(i).z, phActor(i).turned, size, 0, _OFFSET(bones(phActor(i).firstBone * 12))
         IF f = FRAMES THEN pmSkin model, _OFFSET(bones(phActor(i).firstBone * 12)), 0, _OFFSET(moved(phActor(i).firstCorner * 8))
     NEXT
     IF f < FRAMES THEN part = _MEM(_OFFSET(bones(0)), phBones * 48): GOSUB store
@@ -50,7 +50,7 @@ pmFill _OFFSET(phWhich(0)), phMovers, _OFFSET(moved(0)), _OFFSET(phSorted(0)), _
 pmRefit _OFFSET(phRefit(0)), phLevel(phLevels), _OFFSET(phSorted(0)), _OFFSET(phNode(0))
 part = _MEM(_OFFSET(phSorted(0)), phThings * 96): GOSUB store
 part = _MEM(_OFFSET(phNode(0)), phNodes * 32): GOSUB store
-part = _MEM(_OFFSET(phMat(0)), phMats * 64): GOSUB store
+part = _MEM(_OFFSET(phMat(0)), phMats * PH_MATBYTES): GOSUB store
 part = _MEM(_OFFSET(phWhich(0)), phMovers * 16): GOSUB store
 part = _MEM(_OFFSET(phLamp(0)), phLamps * 16): GOSUB store
 part = _MEM(_OFFSET(phLampLight(0)), phLamps * 16): GOSUB store

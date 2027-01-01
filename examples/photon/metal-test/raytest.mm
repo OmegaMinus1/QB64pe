@@ -112,7 +112,7 @@ int main() {
         take(H.actors * sizeof(Actor));
         id<MTLBuffer> bones = buffer(take((size_t)H.frames * H.bones * 48), (size_t)H.frames * H.bones * 48);
         const Thing *things = (const Thing *)take(H.things * 96ul);
-        id<MTLBuffer> bThings = buffer(things, H.things * 96ul), bNodes = buffer(take(H.nodes * 32ul), H.nodes * 32ul), bMats = buffer(take(H.mats * 64ul), H.mats * 64ul);
+        id<MTLBuffer> bThings = buffer(things, H.things * 96ul), bNodes = buffer(take(H.nodes * 32ul), H.nodes * 32ul), bMats = buffer(take(H.mats * 112ul), H.mats * 112ul);
         const int *which = (const int *)take(H.movers * 16ul);
         id<MTLBuffer> bWhich = buffer(which, H.movers * 16ul), bLamps = buffer(take(H.lamps * 16ul), H.lamps * 16ul), bLampColors = buffer(take(H.lamps * 16ul), H.lamps * 16ul);
         id<MTLBuffer> corners = buffer(take(H.corners * 32ul), H.corners * 32ul), influences = buffer(take(H.influences * 8ul), H.influences * 8ul);

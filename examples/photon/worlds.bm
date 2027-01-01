@@ -117,9 +117,9 @@ SUB makeKits
     DIM AS LONG bark, dark, green(2), needles, gray, plaster, i, j, k, form, glass, roof, frame, ember, stony, cap
     DIM AS SINGLE a, h, r, x, y, z, u
     RANDOMIZE USING 11
-    bark = phMaterial&(.38, .29, .21, .9, 0): dark = phMaterial&(.27, .2, .15, .9, 0)
-    FOR i = 0 TO 2: green(i) = phMaterial&(.22 + i * .04, .42 + i * .04, .12 + i * .02, .8, 0): phLeafy green(i), 1: NEXT
-    needles = phMaterial&(.12, .27, .15, .85, 0): gray = phMaterial&(.45, .44, .42, .85, 0)
+    bark = phNamed&("bark", .38, .29, .21, .9, 0): dark = phNamed&("dark wood", .27, .2, .15, .9, 0)
+    FOR i = 0 TO 2: green(i) = phNamed&("leaves" + STR$(i + 1), .22 + i * .04, .42 + i * .04, .12 + i * .02, .8, 0): phLeafy green(i), 1: NEXT
+    needles = phNamed&("needles", .12, .27, .15, .85, 0): gray = phNamed&("rock", .45, .44, .42, .85, 0)
 
     FOR form = 0 TO 3 'a leafy tree with all, many, few and no leaves
         RANDOMIZE USING 5
@@ -156,8 +156,8 @@ SUB makeKits
         phObjectEnd
     NEXT
 
-    plaster = phMaterial&(.84, .77, .66, .9, 0): roof = phMaterial&(.42, .2, .15, .75, 0): frame = phMaterial&(.3, .21, .14, .6, 0)
-    glass = phMaterial&(.05, .07, .1, .03, 0): phGlow glass, .4, .27, .11
+    plaster = phNamed&("plaster", .84, .77, .66, .9, 0): roof = phNamed&("roof", .42, .2, .15, .75, 0): frame = phNamed&("timber", .3, .21, .14, .6, 0)
+    glass = phNamed&("window", .05, .07, .1, .03, 0): phGlow glass, .4, .27, .11
     kit(HOUSE, 0) = phObject&
     DIM AS SINGLE px(5), py(5), pz(5)
     phBox 0, 0, .6, 6, 5, 5.2, 0, plaster
@@ -182,7 +182,7 @@ SUB makeKits
     phBox 1.6, .6, 5.1, .7, .7, 1.8, 0, gray
     phObjectEnd
 
-    stony = phMaterial&(.55, .53, .49, .9, 0): cap = phMaterial&(.33, .31, .29, .85, 0) 'as the gates of life.bm
+    stony = phNamed&("stone", .55, .53, .49, .9, 0): cap = phNamed&("stone cap", .33, .31, .29, .85, 0) 'as the gates of life.bm
     kit(WALL, 0) = phObject&
     phBox 0, 0, .7, 4, .4, 4, 0, stony
     phBox 0, 0, 2.76, 4.1, .56, .12, 0, cap
@@ -194,7 +194,7 @@ SUB makeKits
     phLampBall 0, 0, 3.12, .16, 14, 9, 4.5
     phObjectEnd
 
-    ember = phMaterial&(.1, .03, .01, 1, 0): phGlow ember, 5, 1.3, .15
+    ember = phNamed&("embers", .1, .03, .01, 1, 0): phGlow ember, 5, 1.3, .15
     kit(CAMPFIRE, 0) = phObject&
     FOR i = 0 TO 8: a = i * .698: phBall COS(a) * .75, SIN(a) * .75, .05, .17 + (i AND 1) * .04, gray: NEXT
     FOR i = 0 TO 4: a = i * 1.2566: limb COS(a) * .55, SIN(a) * .55, .05, .07, -COS(a) * .08, -SIN(a) * .08, .5, .05, 5, dark: NEXT
@@ -207,6 +207,11 @@ SUB makeKits
     FOR i = 0 TO 3: phFenceModel PH_LEAFTREE, i, kit(BROADLEAF, i): NEXT
     FOR i = 0 TO 2: phFenceModel PH_FIRTREE, i, kit(FIR, i): phFenceModel PH_BOULDER, i, kit(STONE, i): NEXT
     phFenceModel PH_LIGHT, 0, kit(LANTERN, 0)
+    FOR i = 0 TO phMats - 1
+        x = _MAX(phMat(i).er, _MAX(phMat(i).eg, phMat(i).eb))
+        IF x > 1 THEN phMat(i).er = phMat(i).er / x: phMat(i).eg = phMat(i).eg / x: phMat(i).eb = phMat(i).eb / x: phMat(i).strength = phMat(i).strength * x
+        asMade(i) = phMat(i): asMade$(i) = materialText$(i)
+    NEXT
 END SUB
 
 'A round piece of wood, thinner at one end. With r2 = 0 it's a cone.
@@ -255,7 +260,7 @@ END SUB
 'The world as text: for files, and for the editor's undo.
 FUNCTION worldText$
     DIM AS LONG i, k
-    DIM t$, n$
+    DIM t$, n$, l$
     n$ = CHR$(10)
     t$ = "terrain" + num$(land.height) + num$(land.size) + num$(land.seed) + num$(land.seaOn) + num$(land.sea) + n$
     t$ = t$ + "grow" + num$(trees) + num$(firs) + num$(stones) + n$
@@ -283,7 +288,52 @@ FUNCTION worldText$
         FOR k = i * PH_FENCE_POINTS TO i * PH_FENCE_POINTS + phFence(i).points - 1: t$ = t$ + num$(phFenceX(k)) + num$(phFenceY(k)): NEXT
         t$ = t$ + n$
     NEXT
-    worldText$ = t$
+    FOR i = 0 TO phMats - 1
+        IF LEN(phMatName(i)) THEN l$ = materialText$(i): IF l$ <> asMade$(i) THEN t$ = t$ + l$
+    NEXT
+    worldText$ = t$ + lostPictures$
+END FUNCTION
+
+'A material as lines of a world.
+FUNCTION materialText$ (m AS LONG)
+    DIM AS LONG k, p
+    DIM t$, n$
+    n$ = plainName$(phMatName(m))
+    t$ = "material " + n$ + fine$(phMat(m).r) + fine$(phMat(m).g) + fine$(phMat(m).b) + fine$(phMat(m).rough) + fine$(phMat(m).metal)
+    t$ = t$ + fine$(phMat(m).sheer) + fine$(phMat(m).alpha) + fine$(phMat(m).cutoff)
+    t$ = t$ + fine$(phMat(m).er) + fine$(phMat(m).eg) + fine$(phMat(m).eb) + fine$(phMat(m).strength)
+    t$ = t$ + fine$(phMat(m).glass) + fine$(phMat(m).metres) + fine$(phMat(m).bumps) + fine$(phMat(m).shades) + CHR$(10)
+    FOR k = PH_COLORS TO PH_GLOW
+        p = phPictureOf&(m, k): IF p = 0 THEN _CONTINUE
+        t$ = t$ + "picture " + n$ + STR$(k) + " "
+        IF LEN(savedAs$(p)) THEN t$ = t$ + savedAs$(p) + CHR$(10) ELSE t$ = t$ + phImageName(p) + CHR$(10)
+    NEXT
+    materialText$ = t$
+END FUNCTION
+
+'A picture which couldn't be found isn't looked for any more. what: as in phPictureOn, or 0 for all of the material.
+SUB forgetLost (m AS LONG, what AS LONG)
+    DIM AS LONG a, e
+    DIM s$
+    s$ = "picture " + plainName$(phMatName(m)) + " ": IF what THEN s$ = s$ + LTRIM$(STR$(what)) + " "
+    DO
+        a = INSTR(lostPictures$, s$): IF a = 0 THEN EXIT DO
+        e = INSTR(a, lostPictures$, CHR$(10))
+        lostPictures$ = LEFT$(lostPictures$, a - 1) + MID$(lostPictures$, e + 1)
+    LOOP
+END SUB
+
+FUNCTION plainName$ (n$) 'a name with _ for spaces
+    DIM i AS LONG, t$
+    t$ = n$
+    FOR i = 1 TO LEN(t$)
+        IF MID$(t$, i, 1) = " " THEN MID$(t$, i, 1) = "_"
+    NEXT
+    plainName$ = t$
+END FUNCTION
+
+FUNCTION fine$ (v AS SINGLE)
+    fine$ = " " + phShort$(v)
 END FUNCTION
 
 FUNCTION num$ (v AS SINGLE)
@@ -292,11 +342,13 @@ END FUNCTION
 
 'Makes the world which worldText$ wrote.
 SUB worldFrom (t$)
-    DIM AS LONG at, e, n, i, s
-    DIM l$, word$, v(4000) AS SINGLE
+    DIM AS LONG at, e, n, i, s, m
+    DIM l$, word$, of$, f$, v(4000) AS SINGLE
     phShapes = 0: phPoints = 0: plants = 0: phBeings = 0: phFences = 0
     phLifeNew = -1
     trees = 0: firs = 0: stones = 0
+    FOR i = 0 TO phMats - 1: phMat(i) = asMade(i): NEXT
+    lostPictures$ = ""
     at = 1
     DO WHILE at <= LEN(t$)
         e = INSTR(at, t$, CHR$(10)): IF e = 0 THEN e = LEN(t$) + 1
@@ -307,7 +359,30 @@ SUB worldFrom (t$)
             e = INSTR(i + 1, l$, " "): IF e = 0 OR n > 3999 THEN EXIT DO
             v(n) = VAL(MID$(l$, i + 1, e - i - 1)): n = n + 1: i = e
         LOOP
+        IF word$ = "material" OR word$ = "picture" THEN
+            i = LEN(word$) + 2: of$ = MID$(l$, i, INSTR(i, l$, " ") - i)
+            FOR m = phMats - 1 TO 0 STEP -1
+                IF LEN(phMatName(m)) THEN IF plainName$(phMatName(m)) = of$ THEN EXIT FOR
+            NEXT
+            IF m < 0 THEN _CONTINUE
+        END IF
         SELECT CASE word$
+            CASE "material"
+                IF n >= 17 THEN
+                    phMat(m).r = _CLAMP(v(1), 0, 1): phMat(m).g = _CLAMP(v(2), 0, 1): phMat(m).b = _CLAMP(v(3), 0, 1)
+                    phMat(m).rough = _CLAMP(v(4), 0, 1): phMat(m).metal = _CLAMP(v(5), 0, 1)
+                    phSheer m, _CLAMP(CLNG(v(6)), PH_SOLID, PH_BLEND), _CLAMP(v(7), 0, 1), _CLAMP(v(8), 0, 1)
+                    phGlow m, _MAX(v(9), 0), _MAX(v(10), 0), _MAX(v(11), 0): phMat(m).strength = _MAX(v(12), 0)
+                    phMat(m).glass = 0: IF v(13) > 0 THEN phMat(m).glass = _CLAMP(v(13), 1, 3)
+                    phPicturesAre m, v(14), v(15), _CLAMP(v(16), 0, 1)
+                END IF
+            CASE "picture"
+                IF n >= 3 AND v(1) >= PH_COLORS AND v(1) <= PH_GLOW THEN
+                    f$ = _TRIM$(MID$(l$, INSTR(LEN(word$) + LEN(of$) + 3, l$, " ") + 1))
+                    i = 0: IF LEN(worldFolder$) THEN i = phPicture&(worldFolder$ + f$)
+                    IF i = 0 THEN i = phPicture&(f$)
+                    IF i THEN phPictureOn m, CLNG(v(1)), i ELSE lostPictures$ = lostPictures$ + _TRIM$(l$) + CHR$(10)
+                END IF
             CASE "terrain": IF n >= 5 THEN land.height = v(0): land.size = v(1): land.seed = v(2): land.seaOn = v(3): land.sea = v(4)
             CASE "grow": IF n >= 3 THEN trees = v(0): firs = v(1): stones = v(2)
             CASE "shape"
@@ -337,6 +412,49 @@ SUB worldFrom (t$)
     FOR i = 0 TO phBeings - 1: phLifeReset i: NEXT
     putPlants
 END SUB
+
+'Opens a world's file.
+SUB readWorld (f$)
+    worldFolder$ = folderOf$(_FULLPATH$(f$))
+    worldFrom _READFILE$(f$)
+END SUB
+
+'Saves the world as a file. Pictures of its materials from elsewhere are copied into a folder "pictures" beside it, so it can
+'be taken to another computer with them.
+SUB writeWorld (f$)
+    DIM AS LONG i, k
+    DIM folder$, n$, into$, bytes$
+    folder$ = folderOf$(f$): IF LEN(folder$) = 0 THEN folder$ = "./"
+    folder$ = _FULLPATH$(folder$): IF INSTR("/\", RIGHT$(folder$, 1)) = 0 THEN folder$ = folder$ + "/"
+    FOR i = 1 TO phImages
+        FOR k = 0 TO phMats * 5 - 1
+            IF phPictureOf&(k \ 5, k MOD 5 + 1) = i THEN EXIT FOR
+        NEXT
+        IF k = phMats * 5 THEN _CONTINUE 'no material has it any more
+        IF LEN(folder$) > 0 AND LEFT$(phImageName(i), LEN(folder$)) = folder$ THEN
+            savedAs$(i) = MID$(phImageName(i), LEN(folder$) + 1)
+        ELSE
+            IF _DIREXISTS(folder$ + "pictures") = 0 THEN MKDIR folder$ + "pictures"
+            n$ = MID$(phImageName(i), LEN(folderOf$(phImageName(i))) + 1): bytes$ = _READFILE$(phImageName(i))
+            into$ = n$: k = 1
+            DO WHILE _FILEEXISTS(folder$ + "pictures/" + into$) 'another picture may have this name there
+                IF _READFILE$(folder$ + "pictures/" + into$) = bytes$ THEN EXIT DO
+                k = k + 1: into$ = LTRIM$(STR$(k)) + "_" + n$
+            LOOP
+            IF _FILEEXISTS(folder$ + "pictures/" + into$) = 0 THEN _WRITEFILE folder$ + "pictures/" + into$, bytes$
+            savedAs$(i) = "pictures/" + into$
+        END IF
+        FOR k = 1 TO LEN(savedAs$(i))
+            IF MID$(savedAs$(i), k, 1) = "\" THEN MID$(savedAs$(i), k, 1) = "/"
+        NEXT
+    NEXT
+    _WRITEFILE f$, worldText$
+    ERASE savedAs$
+END SUB
+
+FUNCTION folderOf$ (f$) 'with the / at its end, or empty
+    folderOf$ = LEFT$(f$, _MAX(_INSTRREV(f$, "/"), _INSTRREV(f$, "\")))
+END FUNCTION
 
 'A valley with a village at a lake.
 SUB firstWorld

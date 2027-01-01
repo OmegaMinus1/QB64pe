@@ -80,10 +80,10 @@ END SUB
 
 'Makes what they look like. Call it once, after phClear if that's called.
 SUB phLifeKits
-    DIM AS LONG i, k, coat, tyre, hub, glass, lamp, oak, steel, stony, cap, metal(4), feather, silver
+    DIM AS LONG i, k, coat, tyre, hub, glass, lamp, oak, steel, stony, cap, hinge, metal(4), feather, silver
     DIM AS SINGLE a, b, s
-    coat = phMaterial&(.80, .47, .14, .45, 0): tyre = phMaterial&(.09, .09, .09, .9, 0): hub = phMaterial&(.7, .7, .68, .35, 1)
-    glass = phMaterial&(.10, .13, .16, .06, 0): lamp = phMaterial&(.95, .92, .75, .3, 0)
+    coat = phNamed&("cart paint", .80, .47, .14, .45, 0): tyre = phNamed&("tyre", .09, .09, .09, .9, 0): hub = phNamed&("hub cap", .7, .7, .68, .35, 1)
+    glass = phNamed&("cart window", .10, .13, .16, .06, 0): lamp = phNamed&("cart lights", .95, .92, .75, .3, 0)
     phCartKit = phObject&
     phBox 0, 0, .6, 1.8, 3.6, .36, 0, coat 'the chassis, the cab and the load bed's sides
     phBox 0, .85, 1.265, 1.7, 1.2, .97, 0, coat
@@ -114,9 +114,9 @@ SUB phLifeKits
     NEXT
 
     'a door goes up into its gate, which stands still
-    oak = phMaterial&(.52, .35, .2, .75, 0): stony = phMaterial&(.55, .53, .49, .9, 0): cap = phMaterial&(.33, .31, .29, .85, 0)
-    metal(0) = phMaterial&(.45, .45, .45, .5, 0): metal(1) = phMaterial&(.88, .66, .24, .3, 1): metal(2) = phMaterial&(.85, .14, .1, .35, .6)
-    metal(3) = phMaterial&(.14, .34, .88, .35, .6): metal(4) = phMaterial&(.16, .62, .22, .35, .6)
+    oak = phNamed&("door wood", .52, .35, .2, .75, 0): stony = phNamed&("stone", .55, .53, .49, .9, 0): cap = phNamed&("stone cap", .33, .31, .29, .85, 0): hinge = phNamed&("door iron", .33, .31, .29, .85, 0)
+    metal(0) = phNamed&("lock", .45, .45, .45, .5, 0): metal(1) = phNamed&("brass key", .88, .66, .24, .3, 1): metal(2) = phNamed&("red key", .85, .14, .1, .35, .6)
+    metal(3) = phNamed&("blue key", .14, .34, .88, .35, .6): metal(4) = phNamed&("green key", .16, .62, .22, .35, .6)
     phGateKit = phObject&
     phBox -.8, 0, 1.95, .4, .6, 5.2, 0, stony: phBox .8, 0, 1.95, .4, .6, 5.2, 0, stony
     phBox 0, .2, 3.4, 1.2, .16, 2.3, 0, stony: phBox 0, -.2, 3.4, 1.2, .16, 2.3, 0, stony
@@ -126,7 +126,7 @@ SUB phLifeKits
         phDoorKit(k) = phObject&
         phBox 0, 0, 1.1, 1.2, .12, 2.2, 0, oak
         FOR i = -1 TO 1 STEP 2
-            phBox 0, i * .065, .45, 1.1, .02, .1, 0, cap: phBox 0, i * .065, 1.75, 1.1, .02, .1, 0, cap
+            phBox 0, i * .065, .45, 1.1, .02, .1, 0, hinge: phBox 0, i * .065, 1.75, 1.1, .02, .1, 0, hinge
             phBox .42, i * .07, 1.05, .16, .03, .22, 0, metal(k) 'the lock, as its key
         NEXT
         phObjectEnd
@@ -137,12 +137,12 @@ SUB phLifeKits
         phBox .16, 0, .27, .04, .04, .06, 0, metal(k): phBox .235, 0, .26, .05, .04, .08, 0, metal(k)
         phObjectEnd
     NEXT
-    steel = phMaterial&(.55, .58, .62, .45, 1)
+    steel = phNamed&("lift", .55, .58, .62, .45, 1)
     phLiftKit = phObject&
     phBox 0, 0, .15, 3, 3, .3, 0, steel
     phObjectEnd
 
-    feather = phMaterial&(.10, .10, .11, .9, 0): silver = phMaterial&(.66, .71, .75, .25, .5)
+    feather = phNamed&("bird", .10, .10, .11, .9, 0): silver = phNamed&("fish", .66, .71, .75, .25, .5)
     phBirdKit(0) = phObject&
     FOR i = 0 TO 3 'long and thin, with a tail
         a = i * 1.5707963: b = a + 1.5707963
@@ -167,6 +167,23 @@ SUB phLifeKits
     phTriangle 0, -.16, 0, 0, -.3, .09, 0, -.3, -.09, silver
     phTriangle 0, .08, .06, 0, -.06, .11, 0, -.06, .04, silver
     phObjectEnd
+
+    IF phRobotModel = 0 THEN
+        phRobotModel = phModelFrom&(_EMBEDDED$("phRobot"), "glb")
+        FOR k = 0 TO phClips&(phRobotModel) - 1
+            SELECT CASE phClipName$(phRobotModel, k)
+                CASE "idle": phRobotClip(0) = k
+                CASE "walk": phRobotClip(1) = k
+                CASE "run": phRobotClip(2) = k
+                CASE "attack": phRobotClip(3) = k
+                CASE "die": phRobotClip(4) = k
+            END SELECT
+        NEXT
+    END IF
+    i = phMats
+    FOR k = phModelLook&(phRobotModel) TO phMats - 1 'armour, frame, visor and trim
+        IF k >= i AND LEN(phMatName(k)) > 0 THEN phMatName(k) = "robot " + phMatName(k)
+    NEXT
     phLifeOn = -1
 END SUB
 
@@ -200,19 +217,6 @@ SUB phPutLife
     END IF
     FOR i = 0 TO phBeings - 1 'the robots last: each is a character
         IF phBeing(i).kind = PH_ROBOT THEN
-            IF phRobotModel = 0 THEN
-                phRobotModel = phModelFrom&(_EMBEDDED$("phRobot"), "glb")
-                IF phRobotModel = 0 THEN EXIT SUB
-                FOR k = 0 TO phClips&(phRobotModel) - 1
-                    SELECT CASE phClipName$(phRobotModel, k)
-                        CASE "idle": phRobotClip(0) = k
-                        CASE "walk": phRobotClip(1) = k
-                        CASE "run": phRobotClip(2) = k
-                        CASE "attack": phRobotClip(3) = k
-                        CASE "die": phRobotClip(4) = k
-                    END SELECT
-                NEXT
-            END IF
             IF phActors > UBOUND(phActor) THEN phLive(i).first = -1: _CONTINUE 'as many as there can be
             phLive(i).first = phCharacter&(phRobotModel, phLive(i).x, phLive(i).y, phLive(i).z, phLive(i).turned + 180, phBeing(i).size)
         END IF

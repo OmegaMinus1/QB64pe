@@ -1,0 +1,183 @@
+'Draws a picture of a material, for an editor, and writes it down as code. Include it at the end of a program, before
+'photon.bm or worlds.bm. It works like the preview of BASV's material editor: a ball, a cube or a plate in a studio with a
+'soft sky above, a darker floor below, a bright band around and a warm lamp up on the left. The processor does it all.
+'
+'Copyright (c) 2026 Matthew A Motsinger. MIT License, see SOURCES.md.
+$INCLUDEONCE
+
+'Fills an image with material m. shape: 0 a ball, 1 a cube, 2 a plate. yaw and pitch: how it's turned, in degrees.
+'bright: 1 is normal.
+SUB phPreview (image AS LONG, m AS LONG, shape AS LONG, yaw AS SINGLE, pitch AS SINGLE, bright AS SINGLE)
+    STATIC lin(255) AS SINGLE, small(32) AS LONG, smallOf(32) AS LONG
+    DIM AS LONG i, j, k, w, h, met, pic, px, py, qx, qy
+    DIM AS SINGLE cy, sy, cp, sp, l, fy, fz, oy, oz, near, x, y, z, dx, dy, dz, ox, wy, wz, a, b, c, s, t, u, v, fx, fw
+    DIM AS SINGLE nx, ny, nz, tx, ty, tz, bx, by, bz, kx, ky, kz, alpha, rough, metal, shade
+    DIM AS SINGLE nv, nl, nh, vh, a2, d, vis, rx, ry, rz, ab1, ab2, r0, r1, r2, r3, sky, band, back, up
+    DIM AS SINGLE col(2), tex(3), own(2), glow(2), key1(2), skyC(2), floorC(2), bandC(2), irrA(2), irrB(2)
+    DIM m0 AS _MEM, m1 AS _MEM, p AS _UNSIGNED LONG, corner(3) AS _UNSIGNED LONG, form AS LONG
+
+    IF lin(255) = 0 THEN FOR i = 0 TO 255: lin(i) = (i / 255) ^ 2.2: NEXT
+    FOR k = PH_COLORS TO PH_GLOW 'small copies of its pictures, or they would flicker
+        i = phPictureOf&(m, k)
+        IF i > 0 AND smallOf(i) <> phImage(i) THEN
+            IF small(i) < -1 THEN _FREEIMAGE small(i)
+            small(i) = _NEWIMAGE(256, 256, 32): w = _NEWIMAGE(512, 512, 32)
+            _DONTBLEND small(i): _DONTBLEND w: _DONTBLEND phImage(i)
+            _PUTIMAGE (0, 0)-(511, 511), phImage(i), w, , _SMOOTH: _PUTIMAGE (0, 0)-(255, 255), w, small(i), , _SMOOTH
+            _FREEIMAGE w: smallOf(i) = phImage(i)
+        END IF
+    NEXT
+
+    key1(0) = 2.5: key1(1) = 2.38: key1(2) = 2.2: skyC(0) = .55: skyC(1) = .6: skyC(2) = .7
+    floorC(0) = .12: floorC(1) = .11: floorC(2) = .1: bandC(0) = 1.1: bandC(1) = 1.05: bandC(2) = 1
+    irrA(0) = .06: irrA(1) = .06: irrA(2) = .07: irrB(0) = .26: irrB(1) = .28: irrB(2) = .34
+    l = SQR(.55 ^ 2 + .7 ^ 2 + .6 ^ 2): kx = -.55 / l: ky = .7 / l: kz = .6 / l 'here y is up, and z toward you
+    cy = COS(_D2R(yaw)): sy = SIN(_D2R(yaw)): cp = COS(_D2R(pitch)): sp = SIN(_D2R(pitch))
+    oz = 3: near = 2: IF shape = 2 THEN oy = 1.7: oz = 2.4: near = 1.6
+    l = SQR(oy * oy + oz * oz): fy = -oy / l: fz = -oz / l
+    'where the camera is, as the thing sees it
+    ox = -sy * oz: z = cy * oz: y = cp * oy + sp * z: z = cp * z - sp * oy: oy = y: oz = z
+    form = CLNG(phMat(m).sheer): IF phMat(m).glass > 0 THEN form = PH_BLEND
+
+    w = _WIDTH(image): h = _HEIGHT(image): m0 = _MEMIMAGE(image)
+    $CHECKING:OFF
+    FOR j = 0 TO h - 1
+        FOR i = 0 TO w - 1
+            back = .11: IF ((i * 12) \ w + (j * 12) \ h) AND 1 THEN back = .16
+            col(0) = back: col(1) = back: col(2) = back * 1.05
+            a = ((i + .5) / w) * 2 - 1: b = 1 - ((j + .5) / h) * 2
+            dx = a: wy = -fz * b + fy * near: wz = fy * b + fz * near
+            l = SQR(dx * dx + wy * wy + wz * wz): dx = dx / l: wy = wy / l: wz = wz / l
+            r0 = dx 'the view's way in the studio is r0, wy, wz. The thing's own is dx, dy, dz
+            x = cy * dx - sy * wz: z = sy * dx + cy * wz: dx = x: dy = cp * wy + sp * z: dz = cp * z - sp * wy
+            GOSUB meet
+            IF met THEN GOSUB shine
+            p = 255
+            FOR k = 0 TO 2
+                x = col(k) * bright: x = (x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14)
+                p = p * 256 + CLNG(_CLAMP(x, 0, 1) ^ .4545455 * 255)
+            NEXT
+            _MEMPUT m0, m0.OFFSET + (j * w + i) * 4, p
+        NEXT
+    NEXT
+    $CHECKING:ON
+    _MEMFREE m0
+    EXIT SUB
+
+    meet: 'nx, ny, nz: its front there. t: to the right on its pictures, u and v: where on them, v down
+    met = 0
+    SELECT CASE shape
+        CASE 0
+            b = ox * dx + oy * dy + oz * dz: s = b * b - (ox * ox + oy * oy + oz * oz) + 1: IF s < 0 THEN RETURN
+            t = -b - SQR(s): IF t < 0 THEN RETURN
+            nx = ox + dx * t: ny = oy + dy * t: nz = oz + dz * t
+            u = 1 + _ATAN2(nx, nz) / 3.1415927: v = _ACOS(_CLAMP(ny, -1, 1)) / 3.1415927
+            l = SQR(nx * nx + nz * nz) + 1E-9: tx = nz / l: ty = 0: tz = -nx / l
+        CASE 1
+            a = -1E9: b = 1E9: nx = 0: ny = 0: nz = 0
+            IF ABS(dx) < 1E-9 THEN dx = 1E-9
+            IF ABS(dy) < 1E-9 THEN dy = 1E-9
+            IF ABS(dz) < 1E-9 THEN dz = 1E-9
+            s = (-.8 * SGN(dx) - ox) / dx: t = (.8 * SGN(dx) - ox) / dx: a = s: b = t: qx = 0
+            s = (-.8 * SGN(dy) - oy) / dy: t = (.8 * SGN(dy) - oy) / dy: IF s > a THEN a = s: qx = 1
+            b = _MIN(b, t)
+            s = (-.8 * SGN(dz) - oz) / dz: t = (.8 * SGN(dz) - oz) / dz: IF s > a THEN a = s: qx = 2
+            b = _MIN(b, t): IF a > b OR a < 0 THEN RETURN
+            x = (ox + dx * a) / 1.6: y = (oy + dy * a) / 1.6: z = (oz + dz * a) / 1.6
+            SELECT CASE qx
+                CASE 0: nx = -SGN(dx): tx = 0: ty = 0: tz = -nx: u = z * tz + .5: v = .5 - y
+                CASE 1: ny = -SGN(dy): tx = 1: ty = 0: tz = 0: u = x + .5: v = .5 + z * ny
+                CASE 2: nz = -SGN(dz): tx = nz: ty = 0: tz = 0: u = x * nz + .5: v = .5 - y
+            END SELECT
+        CASE 2 'seen from both sides
+            IF ABS(dy) < 1E-9 THEN RETURN
+            t = -oy / dy: IF t < 0 THEN RETURN
+            x = ox + dx * t: z = oz + dz * t: IF ABS(x) > 1.2 OR ABS(z) > 1.2 THEN RETURN
+            nx = 0: ny = 1: IF oy < 0 THEN ny = -1
+            nz = 0: tx = 1: ty = 0: tz = 0: u = x / 2.4 + .5: v = z / 2.4 + .5
+    END SELECT
+    met = -1
+    RETURN
+
+    shine:
+    own(0) = _CLAMP(phMat(m).r, 0, 1) ^ 2.2: own(1) = _CLAMP(phMat(m).g, 0, 1) ^ 2.2: own(2) = _CLAMP(phMat(m).b, 0, 1) ^ 2.2
+    glow(0) = phMat(m).er * phMat(m).strength: glow(1) = phMat(m).eg * phMat(m).strength: glow(2) = phMat(m).eb * phMat(m).strength
+    alpha = phMat(m).alpha: rough = phMat(m).rough: metal = phMat(m).metal: shade = 1
+    IF phMat(m).colors > 0 THEN pic = phMat(m).colors: GOSUB sample: FOR k = 0 TO 2: own(k) = own(k) * lin(CLNG(tex(k) * 255)): NEXT: alpha = alpha * tex(3)
+    IF phMat(m).surface > 0 THEN pic = phMat(m).surface: GOSUB sample: rough = rough * tex(1): metal = metal * tex(2)
+    IF phMat(m).shade > 0 THEN pic = phMat(m).shade: GOSUB sample: shade = 1 + phMat(m).shades * (tex(0) - 1)
+    IF phMat(m).glow > 0 THEN pic = phMat(m).glow: GOSUB sample: FOR k = 0 TO 2: glow(k) = glow(k) * lin(CLNG(tex(k) * 255)): NEXT
+    IF phMat(m).normals > 0 THEN
+        pic = phMat(m).normals: GOSUB sample
+        bx = ny * tz - nz * ty: by = nz * tx - nx * tz: bz = nx * ty - ny * tx
+        a = (tex(0) * 2 - 1) * phMat(m).bumps: b = (tex(1) * 2 - 1) * phMat(m).bumps: c = tex(2) * 2 - 1
+        x = tx * a + bx * b + nx * c: y = ty * a + by * b + ny * c: z = tz * a + bz * b + nz * c
+        l = SQR(x * x + y * y + z * z) + 1E-9: nx = x / l: ny = y / l: nz = z / l
+    END IF
+    IF form = PH_CUTOUT AND alpha < phMat(m).cutoff THEN RETURN
+    rough = _CLAMP(rough, .03, 1): metal = _CLAMP(metal, 0, 1)
+    'from here on as the studio sees it
+    y = cp * ny - sp * nz: z = sp * ny + cp * nz: x = cy * nx + sy * z: nz = cy * z - sy * nx: nx = x: ny = y
+    nv = _MAX(-(nx * r0 + ny * wy + nz * wz), .0001): nl = _MAX(nx * kx + ny * ky + nz * kz, 0)
+    rx = kx - r0: ry = ky - wy: rz = kz - wz: l = SQR(rx * rx + ry * ry + rz * rz) + 1E-9: rx = rx / l: ry = ry / l: rz = rz / l
+    nh = _MAX(nx * rx + ny * ry + nz * rz, 0): vh = _MAX(-(r0 * rx + wy * ry + wz * rz), 0)
+    a2 = rough ^ 4: d = nh * nh * (a2 - 1) + 1: d = a2 / (3.1415927 * d * d)
+    vis = .5 / _MAX(nl * SQR(nv * nv * (1 - a2) + a2) + nv * SQR(nl * nl * (1 - a2) + a2), .000001)
+    fw = (1 - vh) ^ 5
+    y = 2 * nv * ny + wy: up = ny * .5 + .5 'the mirrored view, and how much of the sky the front sees
+    s = _MAX(rough * rough * 2.5, .02): band = EXP(-(y * y) / (.02 + s * .3)) * .9 * (1 - _MIN(rough * 1.1, 1))
+    sky = _CLAMP(y / (.08 + s) * .5 + .5, 0, 1)
+    r1 = 1 - rough: r2 = r1 * r1: r3 = 2 ^ (-9.28 * nv): IF r3 < r2 THEN r2 = r3
+    r2 = r2 * r1 + .0425 - .0275 * rough: ab1 = 1.04 - .572 * rough - 1.04 * r2: ab2 = .022 * rough - .04 + 1.04 * r2
+    IF form = PH_BLEND THEN alpha = _CLAMP(alpha, 0, 1) ELSE alpha = 1
+    FOR k = 0 TO 2
+        a = .04 + (own(k) - .04) * metal: b = own(k) * (1 - metal): c = a + (1 - a) * fw
+        IF phMat(m).glass > 0 THEN b = 0
+        t = (b / 3.1415927 * (1 - c) + d * vis * c) * key1(k) * nl + glow(k)
+        t = t + (b * (irrA(k) + irrB(k) * up) + (floorC(k) + (skyC(k) - floorC(k)) * sky + bandC(k) * band) * (a * ab1 + ab2)) * shade
+        IF phMat(m).glass > 0 THEN col(k) = col(k) * own(k) + t ELSE col(k) = col(k) * (1 - alpha) + t * alpha
+    NEXT
+    RETURN
+
+    sample: 'at u, v of a picture
+    m1 = _MEMIMAGE(small(pic))
+    x = (u - INT(u)) * 256 - .5: y = (v - INT(v)) * 256 - .5: px = INT(x): py = INT(y): fx = x - px: fw = y - py
+    qx = (px + 1) AND 255: qy = (py + 1) AND 255: px = px AND 255: py = py AND 255
+    _MEMGET m1, m1.OFFSET + (py * 256 + px) * 4, corner(0): _MEMGET m1, m1.OFFSET + (py * 256 + qx) * 4, corner(1)
+    _MEMGET m1, m1.OFFSET + (qy * 256 + px) * 4, corner(2): _MEMGET m1, m1.OFFSET + (qy * 256 + qx) * 4, corner(3)
+    tex(0) = ((_RED32(corner(0)) * (1 - fx) + _RED32(corner(1)) * fx) * (1 - fw) + (_RED32(corner(2)) * (1 - fx) + _RED32(corner(3)) * fx) * fw) / 255
+    tex(1) = ((_GREEN32(corner(0)) * (1 - fx) + _GREEN32(corner(1)) * fx) * (1 - fw) + (_GREEN32(corner(2)) * (1 - fx) + _GREEN32(corner(3)) * fx) * fw) / 255
+    tex(2) = ((_BLUE32(corner(0)) * (1 - fx) + _BLUE32(corner(1)) * fx) * (1 - fw) + (_BLUE32(corner(2)) * (1 - fx) + _BLUE32(corner(3)) * fx) * fw) / 255
+    tex(3) = ((_ALPHA32(corner(0)) * (1 - fx) + _ALPHA32(corner(1)) * fx) * (1 - fw) + (_ALPHA32(corner(2)) * (1 - fx) + _ALPHA32(corner(3)) * fx) * fw) / 255
+    _MEMFREE m1
+    RETURN
+END SUB
+
+'The lines of a program which make this material.
+FUNCTION phMaterialCode$ (m AS LONG)
+    DIM k AS LONG, t$, e$, s AS SINGLE
+    e$ = CHR$(13) + CHR$(10)
+    t$ = "m = phNamed&(" + CHR$(34) + phMatName(m) + CHR$(34) + phNumbers$(phMat(m).r, phMat(m).g, phMat(m).b) + phNumbers$(phMat(m).rough, phMat(m).metal, -1) + ")" + e$
+    s = phMat(m).strength
+    IF phMat(m).er + phMat(m).eg + phMat(m).eb > 0 THEN t$ = t$ + "phGlow m" + phNumbers$(phMat(m).er * s, phMat(m).eg * s, phMat(m).eb * s) + e$
+    IF phMat(m).glass > 0 THEN
+        t$ = t$ + "phMat(m).glass =" + MID$(phNumbers$(phMat(m).glass, -1, -1), 2) + " 'as phGlass& makes it" + e$
+    ELSEIF phMat(m).sheer > 0 THEN
+        t$ = t$ + "phSheer m, " + _TRIM$(MID$("PH_SOLID PH_CUTOUTPH_BLEND ", CLNG(phMat(m).sheer) * 9 + 1, 9)) + phNumbers$(phMat(m).alpha, phMat(m).cutoff, -1) + e$
+    END IF
+    FOR k = PH_COLORS TO PH_GLOW
+        IF phPictureOf&(m, k) THEN
+            t$ = t$ + "phPictureOn m, " + _TRIM$(MID$("PH_COLORS PH_BUMPS  PH_SURFACEPH_SHADE  PH_GLOW   ", k * 10 - 9, 10)) + ", phPicture&(" + CHR$(34) + phImageName(phPictureOf&(m, k)) + CHR$(34) + ")" + e$
+        END IF
+    NEXT
+    IF phKindOf&(m) AND 16 THEN t$ = t$ + "phPicturesAre m" + phNumbers$(phMat(m).metres, phMat(m).bumps, phMat(m).shades) + e$
+    phMaterialCode$ = t$
+END FUNCTION
+
+FUNCTION phNumbers$ (a AS SINGLE, b AS SINGLE, c AS SINGLE) ', a, b, c without those below 0
+    DIM t$
+    IF a >= 0 THEN t$ = ", " + phShort$(a)
+    IF b >= 0 THEN t$ = t$ + ", " + phShort$(b)
+    IF c >= 0 THEN t$ = t$ + ", " + phShort$(c)
+    phNumbers$ = t$
+END FUNCTION

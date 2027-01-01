@@ -11,6 +11,10 @@
 '  fence    its kind, closed or not, metres from post to post, a post's look, width, length and height, how much it's turned
 '           and varies by chance, how many rails, their look, how high the lowest and the highest are, their height and
 '           thickness, its seed, and x and y of each point. See phFenceType in fence.bi
+'  material one which looks different from how makeKits made it: its name, with _ for spaces, r, g, b, how rough and metal,
+'           how it's seen through (see phSheer), its alpha and cutoff, its glow's r, g, b and how strong that is, how much it
+'           bends light (0: no glass), how many metres its pictures are, how deep their bumps and how dark their shade
+'  picture  a material's name, what the picture says about it (see phPictureOn), and its file, from the world's folder on
 '
 'Copyright (c) 2026 Matthew A Motsinger. MIT License, see SOURCES.md.
 $INCLUDEONCE
@@ -27,4 +31,6 @@ DIM SHARED AS SINGLE trees, firs, stones
 DIM SHARED AS LONG yearGoes, weatherChanges 'by themselves, see switchCycle
 DIM SHARED yearSpeed AS SINGLE 'seconds for each season
 yearSpeed = 60
+DIM SHARED asMade(255) AS phMaterialType, asMade$(255) 'the materials as makeKits made them
+DIM SHARED worldFolder$, lostPictures$, savedAs$(32) 'where the world's file is, and lines of it whose pictures aren't there
 DIM SHARED plantsAt AS DOUBLE, plantsTook AS DOUBLE 'when they were put last, and how long that took

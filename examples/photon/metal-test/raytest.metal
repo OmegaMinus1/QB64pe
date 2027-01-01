@@ -17,7 +17,7 @@ constant float PI = 3.14159265;
 
 struct Thing { float4 a, b, c, n[3]; };
 struct Node { float4 lo, hi; };
-struct Material { float4 m0, m1, m2, m3; };
+struct Material { float4 m0, m1, m2, m3, more[3]; };
 struct Moved { packed_float3 pos; float pad0; packed_float3 normal; float pad1; };
 struct Uniforms
 {
@@ -278,7 +278,7 @@ bool closest(thread const Scene &scene, float3 o, float3 d, bool first, thread f
          s.Ng = normalize(cross(g.b.xyz, g.c.xyz));
          s.P = g.a.xyz + g.b.xyz * uv.x + g.c.xyz * uv.y;
          s.N = s.Ng;
-         if (g.c.w > 0.0)
+         if (g.c.w == 1.0)
          {
             s.N = normalize(g.n[0].xyz * (1.0 - uv.x - uv.y) + g.n[1].xyz * uv.x + g.n[2].xyz * uv.y);
             if (g.n[0].w > 0.0)
@@ -290,7 +290,7 @@ bool closest(thread const Scene &scene, float3 o, float3 d, bool first, thread f
       if (dot(s.N, s.Ng) < 0.0) s.N = -s.N;
    }
    Material mat = scene.mats[m];
-   float3 c = painted.x >= 0.0 ? painted : mat.m0.rgb;
+   float3 c = painted.x >= 0.0 ? painted * mat.m0.rgb : mat.m0.rgb;
    s.rough = mat.m0.w;
    s.glow = mat.m1.rgb;
    s.metal = mat.m1.w;

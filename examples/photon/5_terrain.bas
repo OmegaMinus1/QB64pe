@@ -5,6 +5,7 @@
 'Rain, snow, leaves and ice gather where they would: snow on hills first and not below roofs, leaves below trees.
 'On the page Life are robots which guard a place, carts, doors with their keys, and lifts. L lets them live.
 'The fence wizard on the page Place draws fences, walls, hedges and rows of trees from point to point.
+'M opens the material editor: click anything to change what it's made of.
 '
 'Start it with the name of a saved world to open that. 6_walk.bas walks around in them.
 OPTION _EXPLICIT
@@ -15,6 +16,9 @@ CONST MIDDLE = -1, RIM = -2, TOP = -3 'handles of a shape. The points of a road 
 DIM SHARED AS LONG fence, drawing, fenceTab, escaped 'drawing: clicks add points to the fence
 DIM SHARED AS LONG page, chosen, handle, dragging, material, stamp, hidden, walking, stroke, being, bringing, alive, walled
 DIM SHARED AS SINGLE brush, stampSize, lastX, lastY, listTop
+DIM SHARED AS LONG stuff, stuffs, stuffTop, stuffTab, stuffBelow, stuffOrder(255), shownAs, shownBig, shownSmall 'on the page Materials
+DIM SHARED AS SINGLE shownYaw, shownPitch, shownBright
+DIM SHARED shownState$, stuffSeen AS DOUBLE
 DIM SHARED AS LONG mx, my, oldMx, oldMy, mouse, mouse2, click, wheel, uiY, undos, redos
 DIM SHARED hot$, status$, undo$(40), redo$(40), kindName$(6), paintName$(6), plantName$(6), beingName$(4), fenceName$(4), lookName$(11)
 DIM k AS LONG, i AS LONG
@@ -40,6 +44,7 @@ _PRINTMODE _KEEPBACKGROUND
 
 brush = 4: stampSize = 1: material = PH_DIRT: chosen = -1: being = -1: bringing = -1: fence = -1
 makeKits
+listStuff
 IF LEN(COMMAND$(1)) THEN openWorld COMMAND$(1) ELSE firstWorld
 ph.x = -8: ph.y = -112: ph.z = phHeight(-8, -112) + 9: ph.yaw = 12: ph.pitch = -7: ph.fov = 60
 ph.hour = 14: ph.season = 1: ph.weatherTime = 8: ph.snowTime = 25: ph.scale = .75
@@ -105,6 +110,7 @@ SUB keys (k AS LONG)
         CASE ASC("g"), ASC("G"): walking = NOT walking
         CASE ASC("c"), ASC("C"): switchCycle
         CASE ASC("l"), ASC("L"): alive = NOT alive
+        CASE ASC("m"), ASC("M"): IF page = 7 THEN toPage 2 ELSE toPage 7
         CASE ASC("p"), ASC("P"): phSavePicture "terrain.png": status$ = "saved terrain.png"
         CASE 32: IF ph.mode = PH_RT THEN ph.mode = PH_PT ELSE ph.mode = PH_RT
     END SELECT
@@ -112,14 +118,20 @@ END SUB
 
 'Where the ray through the mouse meets the ground. before: see phPick&.
 FUNCTION underMouse& (x AS SINGLE, y AS SINGLE, z AS SINGLE, before AS LONG)
-    DIM AS SINGLE u, v, s, c, sp, cp, dx, dy, dz, l
+    DIM AS SINGLE dx, dy, dz
+    mouseRay dx, dy, dz
+    x = ph.x: y = ph.y: z = ph.z
+    underMouse& = phPick&(x, y, z, dx, dy, dz, before)
+END FUNCTION
+
+SUB mouseRay (dx AS SINGLE, dy AS SINGLE, dz AS SINGLE) 'which way it points from the camera
+    DIM AS SINGLE u, v, s, c, sp, cp, l
     v = TAN(_D2R(ph.fov) / 2): u = v * WIDE / HIGH * (mx / WIDE * 2 - 1): v = v * (1 - my / HIGH * 2)
     s = SIN(_D2R(ph.yaw)): c = COS(_D2R(ph.yaw)): sp = SIN(_D2R(ph.pitch)): cp = COS(_D2R(ph.pitch))
     dx = s * cp + c * u - s * sp * v: dy = c * cp - s * u - c * sp * v: dz = sp + cp * v
     l = SQR(dx * dx + dy * dy + dz * dz)
-    x = ph.x: y = ph.y: z = ph.z
-    underMouse& = phPick&(x, y, z, dx / l, dy / l, dz / l, before)
-END FUNCTION
+    dx = dx / l: dy = dy / l: dz = dz / l
+END SUB
 
 'Where a place is in the window. Is 0 if it's behind the camera.
 FUNCTION onScreen& (x AS SINGLE, y AS SINGLE, z AS SINGLE, sx AS SINGLE, sy AS SINGLE)
@@ -142,6 +154,7 @@ SUB edit
     IF page = 2 THEN editPlants
     IF page = 3 THEN editLife
     IF page = 6 THEN editFence
+    IF page = 7 AND click THEN pickStuff
     IF wheel <> 0 AND mx >= PANEL THEN
         IF page = 1 OR page = 2 THEN brush = _CLAMP(brush * 1.15 ^ -wheel, .5, 30) ELSE ph.x = ph.x - SIN(_D2R(ph.yaw)) * wheel * 3: ph.y = ph.y - COS(_D2R(ph.yaw)) * wheel * 3
     END IF
@@ -232,6 +245,7 @@ END SUB
 SUB removeChosen
     IF page = 3 THEN removeBeing: EXIT SUB
     IF page = 6 THEN removeFence: EXIT SUB
+    IF page = 7 THEN EXIT SUB
     IF chosen < 0 OR chosen >= phShapes THEN EXIT SUB
     remember
     phRemoveShape chosen
@@ -639,6 +653,191 @@ SUB fencePage
     IF n THEN plantsMoved = -1
 END SUB
 
+'=== What everything is made of =================================================
+
+SUB listStuff 'all materials with names, sorted by them
+    DIM AS LONG i, k
+    stuffs = 0: stuffBelow = -1: shownBright = 1: shownYaw = 25: shownPitch = 14
+    FOR i = 0 TO phMats - 1
+        IF LEN(phMatName(i)) = 0 THEN _CONTINUE
+        FOR k = stuffs TO 1 STEP -1
+            IF phMatName(stuffOrder(k - 1)) <= phMatName(i) THEN EXIT FOR
+            stuffOrder(k) = stuffOrder(k - 1)
+        NEXT
+        stuffOrder(k) = i: stuffs = stuffs + 1
+    NEXT
+    stuff = stuffOrder(0)
+END SUB
+
+FUNCTION stuffAtMouse& 'the material below the mouse, or -1
+    DIM AS SINGLE x, y, z, dx, dy, dz, far
+    far = 600: IF underMouse&(x, y, z, -1) THEN far = SQR((x - ph.x) ^ 2 + (y - ph.y) ^ 2 + (z - ph.z) ^ 2)
+    mouseRay dx, dy, dz
+    stuffAtMouse& = phMaterialAt&(ph.x, ph.y, ph.z, dx, dy, dz, far)
+END FUNCTION
+
+SUB pickStuff
+    DIM AS LONG i, k
+    i = stuffAtMouse&
+    FOR k = 0 TO stuffs - 1
+        IF stuffOrder(k) = i THEN stuff = i: stuffTop = _CLAMP(k - 2, 0, stuffs - 5): status$ = "made of: " + phMatName(i): EXIT SUB
+    NEXT
+    status$ = "that's the land: see Paint": IF i >= 0 THEN status$ = "that's a lamp"
+END SUB
+
+SUB stuffChanged
+    IF phRepaint& THEN plantsMoved = -1: phLifeNew = -1 'its things have to be made again
+END SUB
+
+SUB stuffPage
+    DIM AS LONG i, k, y
+    y = uiY
+    IF mx < PANEL AND my > y AND my < y + 90 THEN stuffTop = _CLAMP(stuffTop + wheel, 0, stuffs - 5)
+    LINE (8, y - 2)-(PANEL - 9, y + 91), _RGBA32(0, 0, 0, 90), BF
+    FOR i = 0 TO 4
+        k = stuffOrder(stuffTop + i)
+        IF k = stuff THEN LINE (9, y + i * 18)-(PANEL - 10, y + i * 18 + 17), _RGBA32(196, 140, 40, 200), BF
+        LINE (13, y + i * 18 + 3)-(28, y + i * 18 + 14), stuffColor~&(k), BF
+        COLOR _RGB32(230): _PRINTSTRING (36, y + i * 18 + 1), phMatName(k)
+        IF materialText$(k) <> asMade$(k) THEN _PRINTSTRING (PANEL - 74, y + i * 18 + 1), "changed"
+        IF click AND mx > 8 AND mx < PANEL - 8 AND my >= y + i * 18 AND my < y + i * 18 + 18 THEN stuff = k: click = 0
+    NEXT
+    i = y + stuffTop * 80 \ (stuffs - 5) 'where in the list
+    LINE (PANEL - 12, i)-(PANEL - 10, i + 9), _RGB32(196, 140, 40), BF
+
+    showStuff y + 98
+    FOR i = 0 TO 2
+        IF button&(146 + i * 43, y + 98, 41, _TRIM$(MID$("ball cube plate", i * 5 + 1, 5)), shownAs = i) THEN shownAs = i
+    NEXT
+    IF button&(146, y + 124, 127, "  Its color...", 0) THEN chooseColor 0
+    LINE (150, y + 128)-(161, y + 141), stuffColor~&(stuff), BF
+    IF button&(146, y + 150, 127, "As it was", 0) THEN
+        remember
+        phMat(stuff) = asMade(stuff): forgetLost stuff, 0
+        stuffChanged: status$ = phMatName(stuff) + ", as it was"
+    END IF
+    IF button&(146, y + 176, 127, "Copy as code", 0) THEN _CLIPBOARD$ = phMaterialCode$(stuff): status$ = "paste it into your program"
+    COLOR _RGB32(170, 180, 192)
+    _PRINTSTRING (146, y + 206), "or click a thing"
+
+    y = y + 236
+    FOR i = 0 TO 3
+        IF button&(8 + i * 67, y, 64, _TRIM$(MID$("SurfaceGlow   PicturePreset ", i * 7 + 1, 7)), stuffTab = i) THEN stuffTab = i: click = 0
+    NEXT
+    uiY = y + 30
+    SELECT CASE stuffTab
+        CASE 0: surfaceTab
+        CASE 1: glowTab
+        CASE 2: picturesTab
+        CASE 3: presetsTab
+    END SELECT
+END SUB
+
+'The preview: drag to turn it, the wheel makes it brighter. A smaller one is enough while something is dragged.
+SUB showStuff (y AS LONG)
+    DIM image AS LONG, s$, m AS _MEM
+    IF shownBig = 0 THEN shownBig = _NEWIMAGE(130, 130, 32): shownSmall = _NEWIMAGE(65, 65, 32)
+    IF mx >= 8 AND mx < 138 AND my >= y AND my < y + 130 THEN
+        IF click THEN hot$ = "preview"
+        shownBright = _CLAMP(shownBright * 1.1 ^ -wheel, .25, 3)
+    END IF
+    IF hot$ = "preview" THEN shownYaw = shownYaw + (mx - oldMx) * .6: shownPitch = _CLAMP(shownPitch + (my - oldMy) * .6, -80, 80)
+    image = shownBig: IF LEN(hot$) THEN image = shownSmall
+    m = _MEM(phMat(stuff)): s$ = SPACE$(PH_MATBYTES): _MEMGET m, m.OFFSET, s$: _MEMFREE m
+    s$ = s$ + _MK$(SINGLE, shownYaw) + _MK$(SINGLE, shownPitch) + _MK$(SINGLE, shownBright) + MKL$(shownAs) + MKL$(image) + MKL$(phImagesSerial)
+    IF s$ <> shownState$ THEN phPreview image, stuff, shownAs, shownYaw, shownPitch, shownBright: shownState$ = s$
+    _PUTIMAGE (8, y)-(137, y + 129), image
+END SUB
+
+FUNCTION stuffColor~& (m AS LONG)
+    stuffColor~& = _RGB32(phMat(m).r * 255, phMat(m).g * 255, phMat(m).b * 255)
+END FUNCTION
+
+SUB chooseColor (glows AS LONG)
+    DIM c AS _UNSIGNED LONG
+    c = stuffColor~&(stuff): IF glows THEN c = _RGB32(phMat(stuff).er ^ .4545455 * 255, phMat(stuff).eg ^ .4545455 * 255, phMat(stuff).eb ^ .4545455 * 255)
+    c = _COLORCHOOSERDIALOG(phMatName(stuff), c): IF c = 0 THEN EXIT SUB
+    remember
+    IF glows THEN
+        phMat(stuff).er = (_RED32(c) / 255) ^ 2.2: phMat(stuff).eg = (_GREEN32(c) / 255) ^ 2.2: phMat(stuff).eb = (_BLUE32(c) / 255) ^ 2.2
+    ELSE
+        phMat(stuff).r = _RED32(c) / 255: phMat(stuff).g = _GREEN32(c) / 255: phMat(stuff).b = _BLUE32(c) / 255
+    END IF
+    stuffChanged
+END SUB
+
+SUB surfaceTab
+    DIM AS LONG i, n, form
+    n = slider&("Red", phMat(stuff).r, 0, 1, "2", -1)
+    n = n OR slider&("Green", phMat(stuff).g, 0, 1, "2", -1)
+    n = n OR slider&("Blue", phMat(stuff).b, 0, 1, "2", -1)
+    n = n OR slider&("Metal", phMat(stuff).metal, 0, 1, "2", -1)
+    n = n OR slider&("Rough", phMat(stuff).rough, 0, 1, "2", -1)
+    form = phMat(stuff).sheer: IF phMat(stuff).glass > 0 THEN form = 3
+    FOR i = 0 TO 3
+        IF button&(8 + i * 67, uiY, 64, _TRIM$(MID$("solid holes blend glass ", i * 6 + 1, 6)), form = i) AND form <> i THEN
+            remember: form = i: n = -1
+            phMat(stuff).glass = 0: phMat(stuff).sheer = 0
+            IF i = 3 THEN phMat(stuff).glass = 1.5 ELSE phMat(stuff).sheer = i
+            IF i = PH_BLEND AND phMat(stuff).alpha > .99 THEN phMat(stuff).alpha = .5
+        END IF
+    NEXT
+    uiY = uiY + 28
+    IF form = 3 THEN n = n OR slider&("It bends light", phMat(stuff).glass, 1, 2.5, "2", -1)
+    IF form = PH_CUTOUT OR form = PH_BLEND THEN n = n OR slider&("Alpha, how much is there", phMat(stuff).alpha, 0, 1, "2", -1)
+    IF form = PH_CUTOUT THEN n = n OR slider&("Holes where it's less than", phMat(stuff).cutoff, 0, 1, "2", -1)
+    IF n THEN stuffChanged
+END SUB
+
+SUB glowTab
+    DIM n AS LONG
+    n = slider&("Red", phMat(stuff).er, 0, 1, "2", -1)
+    n = n OR slider&("Green", phMat(stuff).eg, 0, 1, "2", -1)
+    n = n OR slider&("Blue", phMat(stuff).eb, 0, 1, "2", -1)
+    n = n OR slider&("How strong", phMat(stuff).strength, 0, 10, "2", -1)
+    IF button&(8, uiY, PANEL - 16, "Its glow's color...", 0) THEN chooseColor -1
+    uiY = uiY + 32
+    words "It lights others only in path"
+    words "tracing (Space)."
+    IF n THEN stuffChanged
+END SUB
+
+SUB picturesTab
+    DIM AS LONG k, p, n
+    DIM s$, f$
+    FOR k = PH_COLORS TO PH_GLOW
+        COLOR _RGB32(215): _PRINTSTRING (10, uiY + 3), _TRIM$(MID$("color  bumps  surfaceshade  glow   ", k * 7 - 6, 7))
+        p = phPictureOf&(stuff, k)
+        s$ = "none": IF p THEN s$ = MID$(phImageName(p), LEN(folderOf$(phImageName(p))) + 1)
+        IF LEN(s$) > 19 THEN s$ = LEFT$(s$, 17) + ".."
+        IF button&(72, uiY, 172, s$, p) THEN
+            f$ = _OPENFILEDIALOG$("A picture", "", "*.png|*.jpg|*.jpeg|*.bmp|*.tga", "Pictures", 0)
+            IF LEN(f$) THEN
+                p = phPicture&(f$)
+                IF p THEN remember: phPictureOn stuff, k, p: forgetLost stuff, k: n = -1: status$ = "pictured" ELSE status$ = "can't read it, or too many"
+            END IF
+        END IF
+        IF p THEN IF button&(248, uiY, 24, "x", 0) THEN remember: phPictureOn stuff, k, 0: forgetLost stuff, k: n = -1
+        uiY = uiY + 27
+    NEXT
+    uiY = uiY + 6
+    n = n OR slider&("Metres for each picture", phMat(stuff).metres, .1, 10, "2", -1)
+    n = n OR slider&("Depth of bumps", phMat(stuff).bumps, 0, 2, "2", -1)
+    n = n OR slider&("Darkness of shade", phMat(stuff).shades, 0, 1, "2", -1)
+    IF n THEN stuffChanged
+END SUB
+
+SUB presetsTab
+    DIM i AS LONG
+    FOR i = 1 TO PH_PRESETS
+        IF button&(8 + ((i - 1) MOD 2) * 134, uiY + ((i - 1) \ 2) * 27, 130, phPresetName$(i), 0) THEN
+            remember: phPreset stuff, i: stuffChanged: status$ = phMatName(stuff) + ": " + phPresetName$(i)
+        END IF
+    NEXT
+    uiY = uiY + 196
+    words "Its pictures stay as they are."
+END SUB
+
 '=== The controls on the left ===================================================
 
 SUB controls
@@ -660,13 +859,15 @@ SUB controls
         CASE 4: worldPage
         CASE 5: weatherPage
         CASE 6: fencePage
+        CASE 7: stuffPage
     END SELECT
     s$ = "Weather cycle (C): off": IF cycleOn& THEN s$ = "Weather cycle (C): on"
-    IF button&(8, HIGH - 106, PANEL - 16, s$, cycleOn&) THEN switchCycle
+    IF button&(8, HIGH - 106, 182, s$, cycleOn&) THEN switchCycle
+    IF button&(193, HIGH - 106, 79, "Materials", page = 7) THEN toPage 7
     COLOR _RGB32(150, 160, 172)
     _PRINTSTRING (10, HIGH - 76), "WASDQE, right mouse: fly and look"
-    _PRINTSTRING (10, HIGH - 58), "G: walk  L: life  Space: tracing"
-    _PRINTSTRING (10, HIGH - 40), "Ctrl+Z, Ctrl+Y: undo   F1: hide"
+    _PRINTSTRING (10, HIGH - 58), "G: walk L: life M: made of what?"
+    _PRINTSTRING (10, HIGH - 40), "Ctrl+Z/Y: undo F1: hide Space: PT"
     COLOR _RGB32(255, 220, 120)
     _PRINTSTRING (10, HIGH - 20), LEFT$(status$, 34)
 END SUB
@@ -939,6 +1140,15 @@ SUB marks
                     END IF
                 NEXT
             NEXT
+        CASE 7
+            IF mx < PANEL OR mouse2 <> 0 THEN EXIT SUB
+            IF TIMER(.001) - stuffSeen > .15 OR click <> 0 THEN stuffSeen = TIMER(.001): stuffBelow = stuffAtMouse&
+            i = 0: IF stuffBelow >= 0 THEN i = LEN(phMatName(stuffBelow))
+            IF i THEN
+                h = _MIN(mx + 14, WIDE - i * 8 - 10)
+                LINE (h, my - 2)-(h + 9 + i * 8, my + 17), _RGBA32(14, 18, 24, 200), BF
+                COLOR _RGB32(255, 215, 50): _PRINTSTRING (h + 5, my), phMatName(stuffBelow)
+            END IF
         CASE 1, 2
             IF mx < PANEL THEN EXIT SUB
             IF underMouse&(x, y, z, -1) THEN
@@ -1007,7 +1217,7 @@ SUB saveWorld
     f$ = _SAVEFILEDIALOG$("Save the world", "my.world", "*.world", "Worlds")
     IF LEN(f$) = 0 THEN EXIT SUB
     IF INSTR(_INSTRREV(f$, ".") + 1, LCASE$(f$), "world") = 0 THEN f$ = f$ + ".world"
-    _WRITEFILE f$, worldText$
+    writeWorld f$
     status$ = "saved"
 END SUB
 
@@ -1017,12 +1227,14 @@ SUB openWorld (name$)
     IF LEN(name$) = 0 THEN f$ = _OPENFILEDIALOG$("Open a world", "", "*.world", "Worlds"): IF LEN(f$) = 0 THEN EXIT SUB
     IF LEN(f$) = 0 THEN status$ = "can't find it": IF phLandOn THEN EXIT SUB ELSE firstWorld: EXIT SUB
     IF phLandOn THEN remember
+    worldFolder$ = folderOf$(_FULLPATH$(f$))
     toWorld _READFILE$(f$)
-    status$ = "opened"
+    status$ = "opened": IF LEN(lostPictures$) THEN status$ = "opened, without some pictures"
 END SUB
 
 SUB _GL
     phDraw
 END SUB
 
+'$INCLUDE:'preview.bm'
 '$INCLUDE:'worlds.bm'

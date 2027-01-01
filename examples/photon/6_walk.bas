@@ -252,7 +252,7 @@ SUB openWorld (name$)
         IF caught THEN _MOUSEHIDE _DISABLE
     END IF
     IF LEN(f$) THEN
-        worldFrom _READFILE$(f$)
+        readWorld f$
         status$ = MID$(f$, _MAX(_INSTRREV(f$, "/"), _INSTRREV(f$, "\")) + 1)
     ELSEIF phLandOn = 0 THEN
         firstWorld

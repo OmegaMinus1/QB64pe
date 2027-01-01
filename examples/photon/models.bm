@@ -84,7 +84,7 @@ END SUB
 
 'Puts an object into the scene, which phMoveTo and phMoveOn can move without a new phBuild. It can't have balls in it.
 FUNCTION phMover& (object AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, size AS SINGLE)
-    DIM none AS phActorType
+    DIM none AS phActorType, t AS phThingType
     DIM AS LONG a, i, n, first
     phMover& = -1
     IF object < 0 OR object >= phObjects THEN phError$ = "phMover& without an object": EXIT FUNCTION
@@ -109,6 +109,12 @@ FUNCTION phMover& (object AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned
     phMoveTo phRigids, x, y, z, turned, 0, 0, size
     IF phThings + n > UBOUND(phThing) THEN REDIM _PRESERVE phThing((phThings + n) * 2) AS phThingType
     pmRigidAdd phActor(a).model, _OFFSET(phObThing(first)), n, _OFFSET(phRigidRow(phRigids * 12)), _OFFSET(phThing(phThings)), phActor(a).firstCorner, a
+    FOR i = 0 TO n - 1 'their places on pictures, as long as the object is around 0, 0, 0
+        IF phKindOf&(CLNG(phThing(phThings + i).mat)) AND 16 THEN
+            t = phObThing(first + i): phMap t, size, size, size, 0
+            IF t.smooth > 1 THEN phThing(phThings + i).pad0 = t.pad0: phThing(phThings + i).pad1 = t.pad1: phThing(phThings + i).pad2 = t.pad2: phThing(phThings + i).smooth = 3
+        END IF
+    NEXT
     phThings = phThings + n
     phCorners = phCorners + n * 3: phInfluences = phInfluences + 1: phBones = phBones + 1
     phMover& = phRigids
@@ -152,24 +158,32 @@ SUB phActorsNone
     phActing = 0: phActors = 0: phCorners = 0: phInfluences = 0: phBones = 0
     phRigids = 0: phRigidGroups = 0: phRigidNew = 0
     FOR i = 0 TO phThings - 1
-        IF phThing(i).kind < 4 THEN phThing(k) = phThing(i): k = k + 1
+        IF (CLNG(phThing(i).kind) AND 4) = 0 THEN phThing(k) = phThing(i): k = k + 1
     NEXT
     phThings = k
     $CHECKING:ON
 END SUB
 
-SUB phAddModel (model AS LONG, actor AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, size AS SINGLE)
-    DIM AS LONG i, first, n, m
-    n = pmCount&(model, 1)
-    IF n = 0 THEN EXIT SUB
+'The first of a model's materials. The others come after it, as they do in the file, and phMatName() has their names.
+FUNCTION phModelLook& (model AS LONG)
+    DIM AS LONG i, first, m
     first = phModelMat(model AND 255) - 1
     IF first < 0 THEN 'once for all which look like it
         first = phMats: phModelMat(model AND 255) = first + 1
         FOR i = 0 TO pmCount&(model, 4) - 1
             m = phMaterial&(pmMaterial!(model, i, 0), pmMaterial!(model, i, 1), pmMaterial!(model, i, 2), pmMaterial!(model, i, 3), pmMaterial!(model, i, 4))
             phGlow m, pmMaterial!(model, i, 5), pmMaterial!(model, i, 6), pmMaterial!(model, i, 7)
+            phMatName(m) = pmMaterialName$(model, i)
         NEXT
     END IF
+    phModelLook& = first
+END FUNCTION
+
+SUB phAddModel (model AS LONG, actor AS LONG, x AS SINGLE, y AS SINGLE, z AS SINGLE, turned AS SINGLE, size AS SINGLE)
+    DIM AS LONG first, n
+    n = pmCount&(model, 1)
+    IF n = 0 THEN EXIT SUB
+    first = phModelLook&(model)
     IF LEN(phError$) THEN EXIT SUB
     IF phThings + n > UBOUND(phThing) THEN REDIM _PRESERVE phThing((phThings + n) * 2) AS phThingType
     pmThings model, _OFFSET(phThing(phThings)), first, phCorners, actor, -1, 0, x, y, z, turned, size
@@ -292,6 +306,22 @@ SUB phMoveActors (nodeBuffer AS _UNSIGNED LONG, thingBuffer AS _UNSIGNED LONG, b
     FOR i = 0 TO 3: _glBindBufferBase _GL_SHADER_STORAGE_BUFFER, i, 0: NEXT
     _glBindBuffer _GL_SHADER_STORAGE_BUFFER, 0
     _glUseProgram 0
+END SUB
+
+'For phMaterialAt&: characters and movers, where they were in the last picture.
+SUB phMovingAt (x AS SINGLE, y AS SINGLE, z AS SINGLE, dx AS SINGLE, dy AS SINGLE, dz AS SINGLE, far AS SINGLE, found AS LONG)
+    DIM AS LONG i, a, b, c
+    IF UBOUND(phBoneRows) < phBones * 12 THEN EXIT SUB 'nothing drawn yet
+    DIM at(phCorners * 8) AS SINGLE
+    $CHECKING:OFF
+    FOR i = 0 TO phActing - 1
+        pmSkin phActor(i).model, _OFFSET(phBoneRows(phActor(i).firstBone * 12)), ph.dualQuat, _OFFSET(at(phActor(i).firstCorner * 8))
+    NEXT
+    FOR i = 0 TO phMovers - 1
+        a = phWhich(i * 4) * 8: b = phWhich(i * 4 + 1) * 8: c = phWhich(i * 4 + 2) * 8
+        IF phMeets&(at(a) - x, at(a + 1) - y, at(a + 2) - z, at(b) - at(a), at(b + 1) - at(a + 1), at(b + 2) - at(a + 2), at(c) - at(a), at(c + 1) - at(a + 1), at(c + 2) - at(a + 2), dx, dy, dz, far) THEN found = phSorted(phWhich(i * 4 + 3)).mat
+    NEXT
+    $CHECKING:ON
 END SUB
 
 FUNCTION phMakeCompute~& (part AS STRING)

@@ -35,6 +35,9 @@ DECLARE LIBRARY "./metaltrace"
     FUNCTION phmShare& (BYVAL place AS LONG, BYVAL w AS LONG, BYVAL h AS LONG, BYVAL whole AS LONG)
     SUB phmScene (BYVAL things AS _OFFSET, BYVAL count AS LONG, BYVAL movers AS LONG, BYVAL which AS _OFFSET, BYVAL corners AS LONG, BYVAL influences AS LONG, BYVAL mats AS _OFFSET, BYVAL matCount AS LONG)
     SUB phmActor (BYVAL thing AS LONG, BYVAL things AS LONG, BYVAL corner AS LONG, BYVAL corners AS LONG, BYVAL cornersAt AS _OFFSET, BYVAL influence AS LONG, BYVAL influences AS LONG, BYVAL influencesAt AS _OFFSET, BYVAL bone AS LONG)
+    SUB phmMats (BYVAL mats AS _OFFSET, BYVAL matCount AS LONG)
+    SUB phmPictures (BYVAL size AS LONG, BYVAL count AS LONG)
+    SUB phmPicture (BYVAL which AS LONG, BYVAL pixels AS _OFFSET)
     SUB phmLand (BYVAL numbers AS _OFFSET, BYVAL from AS LONG, BYVAL count AS LONG, BYVAL total AS LONG)
     SUB phmMove (BYVAL bones AS _OFFSET, BYVAL count AS LONG, BYVAL dual AS LONG, BYVAL passes AS LONG)
     SUB phmSet (n AS STRING, BYVAL x AS SINGLE, BYVAL y AS SINGLE, BYVAL z AS SINGLE, BYVAL w AS SINGLE)
@@ -46,6 +49,10 @@ END DECLARE
 CONST PH_SKY = 0 'ph.mode: only the sky and the weather
 CONST PH_RT = 1 'ray tracing
 CONST PH_PT = 2 'path tracing
+
+CONST PH_SOLID = 0, PH_CUTOUT = 1, PH_BLEND = 2 'how a material is seen through: see phSheer
+CONST PH_COLORS = 1, PH_BUMPS = 2, PH_SURFACE = 3, PH_SHADE = 4, PH_GLOW = 5 'what a picture says about it: see phPictureOn
+CONST PH_PRESETS = 14 'materials which phPreset knows
 
 'Everything a program can set, at any time. Lengths are metres, z is up, y is north, angles are degrees.
 TYPE phSettings
@@ -133,8 +140,12 @@ TYPE phMaterialType
     r AS SINGLE: g AS SINGLE: b AS SINGLE: rough AS SINGLE
     er AS SINGLE: eg AS SINGLE: eb AS SINGLE: metal AS SINGLE
     r2 AS SINGLE: g2 AS SINGLE: b2 AS SINGLE: checker AS SINGLE
-    glass AS SINGLE: leafy AS SINGLE: pad1 AS SINGLE: pad2 AS SINGLE
+    glass AS SINGLE: leafy AS SINGLE: more AS SINGLE: strength AS SINGLE 'more: not 0 if anything of what follows matters
+    alpha AS SINGLE: sheer AS SINGLE: cutoff AS SINGLE: bumps AS SINGLE
+    colors AS SINGLE: normals AS SINGLE: surface AS SINGLE: shade AS SINGLE 'numbers of its pictures, 0 for none
+    glow AS SINGLE: shades AS SINGLE: metres AS SINGLE: pad AS SINGLE
 END TYPE
+CONST PH_MATBYTES = 112, PH_PICTURE = 1024 'how big a material is, and how many pixels a picture has each way
 REDIM SHARED phActor(31) AS phActorType, phWhich(0) AS LONG, phRefit(0) AS LONG, phLevel(0) AS LONG
 REDIM SHARED phThing(255) AS phThingType, phSorted(0) AS phThingType, phNode(0) AS phNodeType
 REDIM SHARED phObThing(0) AS phThingType, phObNode(0) AS phNodeType, phObLamp(15) AS phLampType, phSpot(63) AS phSpotType
@@ -142,13 +153,15 @@ DIM SHARED phKit(63) AS phKitType, phLoose(15) AS phLampType
 DIM SHARED AS LONG phObjects, phObThings, phObNodes, phObLamps, phCopies, phLooseLamps, phObFrom, phObFromLamp
 REDIM SHARED phLo(0, 2) AS SINGLE, phHi(0, 2) AS SINGLE, phMid(0, 2) AS SINGLE, phOrder(0) AS LONG, phMoves(0) AS LONG, phDeep(0) AS LONG 'for phSplit
 DIM SHARED phStack(255) AS LONG, phOrderOf(31) AS LONG
-DIM SHARED phMat(255) AS phMaterialType, phLamp(63) AS SINGLE, phLampLight(63) AS SINGLE
+DIM SHARED phMat(255) AS phMaterialType, phMatName(255) AS STRING, phMatKind(255) AS LONG, phLamp(63) AS SINGLE, phLampLight(63) AS SINGLE
 DIM SHARED AS LONG phActing 'how many characters the drawn scene has
 DIM SHARED AS LONG phPictures 'how many were drawn
 DIM SHARED AS LONG phActors, phCorners, phInfluences, phBones, phMovers, phLevels, phThings, phNodes, phMats, phLamps, phGroundMat, phUpload, phSceneSerial, phGrab, phGrabW, phGrabH
 DIM SHARED AS SINGLE phLow, phHigh
+DIM SHARED AS LONG phMatsNew, phSheers, phImages, phImagesSerial, phImage(32) 'the pictures on materials: images, from 1 on
+DIM SHARED phImageName(32) AS STRING, phBitsOf AS _UNSIGNED LONG
 DIM SHARED phSeconds AS DOUBLE 'the shaders' clock
 REDIM SHARED phGrabbed(0) AS _UNSIGNED LONG
 CONST PH_METAL = &HFFFFFFFF~& 'phProgram while Metal traces
 DIM SHARED AS _UNSIGNED LONG phProgram
-phGroundMat = -1: phObFrom = -1
+phGroundMat = -1: phObFrom = -1: phImagesSerial = 1

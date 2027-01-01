@@ -42,9 +42,11 @@ struct Skinned {
 struct Triangle {
     int32_t corner[3];
     int32_t material;
+    float smooth = 1; // 3 if its corners have places on pictures
 };
 struct Material {
     float r = .8f, g = .8f, b = .8f, rough = .7f, metal = 0, er = 0, eg = 0, eb = 0;
+    std::string name;
 };
 struct Thing { // phThingType in photon.bi
     float a[3], mat, b[3], kind, c[3], smooth, n[3][4];
@@ -71,7 +73,7 @@ struct Model {
     Assimp::Importer importer;
     const aiScene *scene = nullptr;
     std::vector<Corner> corners;
-    std::vector<uint32_t> colors; // for each corner, 1 + red, green and blue as one number, 0 for none
+    std::vector<float> colors; // for each corner, 1 + red, green and blue as one number, 0 for none, or its place on pictures
     std::vector<Influence> influences;
     std::vector<Triangle> triangles;
     std::vector<Material> materials;
@@ -162,6 +164,7 @@ inline void readMaterials(Model &m, const std::string &folder, std::vector<Color
     for (unsigned i = 0; i < m.scene->mNumMaterials; i++) {
         const aiMaterial *a = m.scene->mMaterials[i];
         Material out;
+        out.name = a->GetName().C_Str();
         aiColor4D c(.8f, .8f, .8f, 1);
         bool pbr = a->Get(AI_MATKEY_BASE_COLOR, c) == aiReturn_SUCCESS;
         if (!pbr)
@@ -195,6 +198,16 @@ inline void readMaterials(Model &m, const std::string &folder, std::vector<Color
         m.materials.push_back(out);
         pictures.push_back(std::move(picture));
     }
+}
+
+// A place on pictures as phMap of photon.bm writes it: up to 65 to the right and up, in one number
+inline float place(float u, float v) {
+    const auto whole = [](float x) { return (uint32_t)std::lround(std::clamp(x, 0.f, 65.f) * 1000); };
+    uint32_t n = whole(v) * 65536u + whole(u);
+    n += n < 0x7F000000u ? 0x00800000u : 0x01800000u;
+    float f;
+    std::memcpy(&f, &n, 4);
+    return f;
 }
 
 inline void addMesh(Model &m, const aiMesh *mesh, int part, const std::vector<ColorMap> &pictures) {
@@ -248,15 +261,23 @@ inline void addMesh(Model &m, const aiMesh *mesh, int part, const std::vector<Co
                 k.r *= q.r, k.g *= q.g, k.b *= q.b;
             }
             auto byte = [](float x) { return (uint32_t)std::lround(std::clamp(x, 0.f, 1.f) * 255); };
-            color = 1 + byte(toScreen(k.r) * mat.r) + 256 * byte(toScreen(k.g) * mat.g) + 65536 * byte(toScreen(k.b) * mat.b);
+            color = 1 + byte(toScreen(k.r)) + 256 * byte(toScreen(k.g)) + 65536 * byte(toScreen(k.b)); // times the material's
             color = std::min(color, 16777216u); // what a SINGLE can hold exactly
         }
-        m.colors.push_back(color);
+        m.colors.push_back((float)color);
+    }
+    const bool placed = !painted && !mesh->HasVertexColors(0) && mesh->HasTextureCoords(0);
+    if (placed) {
+        float u = 1e9f, v = 1e9f;
+        for (unsigned i = 0; i < mesh->mNumVertices; i++)
+            u = std::min(u, mesh->mTextureCoords[0][i].x), v = std::min(v, mesh->mTextureCoords[0][i].y);
+        for (unsigned i = 0; i < mesh->mNumVertices; i++)
+            m.colors[base + i] = place(mesh->mTextureCoords[0][i].x - std::floor(u), mesh->mTextureCoords[0][i].y - std::floor(v));
     }
     for (unsigned f = 0; f < mesh->mNumFaces; f++)
         if (mesh->mFaces[f].mNumIndices == 3) {
             const unsigned *i = mesh->mFaces[f].mIndices;
-            m.triangles.push_back({{base + (int32_t)i[0], base + (int32_t)i[1], base + (int32_t)i[2]}, (int32_t)mesh->mMaterialIndex});
+            m.triangles.push_back({{base + (int32_t)i[0], base + (int32_t)i[1], base + (int32_t)i[2]}, (int32_t)mesh->mMaterialIndex, placed ? 3.f : 1.f});
         }
 }
 
@@ -545,6 +566,11 @@ inline float pmMaterial(int32_t id, int32_t material, int32_t which) {
     return m && material >= 0 && material < (int32_t)m->materials.size() ? (&m->materials[material].r)[which] : 0;
 }
 
+inline const char *pmMaterialName(int32_t id, int32_t material) {
+    photon::Model *m = photon::get(id);
+    return m && material >= 0 && material < (int32_t)m->materials.size() ? m->materials[material].name.c_str() : "";
+}
+
 inline void pmPose(int32_t id, int32_t clip, double seconds, int32_t clip2, double seconds2, float mix, int32_t dual, float x, float y, float z,
                    float turned, float size, float lean, uintptr_t bones) {
     if (photon::Model *m = photon::get(id)) {
@@ -620,13 +646,13 @@ inline void pmRigidAdd(int32_t id, uintptr_t from, int32_t n, uintptr_t row, uin
             Corner c;
             for (int j = 0; j < 3; j++) {
                 c.pos[j] = f.a[j] + (k == 1 ? f.b[j] : k == 2 ? f.c[j] : 0);
-                c.normal[j] = f.smooth > 0 ? f.n[k][j] : flat[j];
+                c.normal[j] = f.smooth == 1 || f.smooth == 3 ? f.n[k][j] : flat[j];
             }
             c.first = bone, c.count = 1;
             t.n[k][0] = (float)(firstCorner + (int32_t)m->corners.size()), t.n[k][1] = (float)actor, t.n[k][2] = 0;
             m->corners.push_back(c);
         }
-        t.smooth = 1, t.kind = 4;
+        t.smooth = f.smooth > 1 ? 3.f : 1.f, t.kind = 4;
         m->triangles.push_back({{0, 0, 0}, (int32_t)f.mat});
     }
 }
@@ -664,14 +690,14 @@ inline void pmThings(int32_t id, uintptr_t to, int32_t firstMaterial, int32_t fi
         const Skinned *c[3] = {&at[tri.corner[0]], &at[tri.corner[1]], &at[tri.corner[2]]};
         for (int k = 0; k < 3; k++) {
             t->a[k] = c[0]->pos[k], t->b[k] = c[1]->pos[k] - c[0]->pos[k], t->c[k] = c[2]->pos[k] - c[0]->pos[k];
-            t->n[k][3] = (float)m->colors[tri.corner[k]];
+            t->n[k][3] = m->colors[tri.corner[k]];
             if (actor >= 0)
                 t->n[k][0] = (float)(firstCorner + tri.corner[k]), t->n[k][1] = (float)actor, t->n[k][2] = 0;
             else
                 for (int j = 0; j < 3; j++)
                     t->n[k][j] = c[k]->normal[j];
         }
-        t->mat = (float)(firstMaterial + tri.material), t->smooth = 1, t->kind = actor >= 0 ? 4.f : 0.f;
+        t->mat = (float)(firstMaterial + tri.material), t->smooth = tri.smooth, t->kind = actor >= 0 ? 4.f : 0.f;
         t++;
     }
 }

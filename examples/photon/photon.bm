@@ -12,6 +12,9 @@ FUNCTION phMaterial& (r AS SINGLE, g AS SINGLE, b AS SINGLE, rough AS SINGLE, me
     phMat(phMats) = none
     phMat(phMats).r = r: phMat(phMats).g = g: phMat(phMats).b = b
     phMat(phMats).rough = rough: phMat(phMats).metal = metal
+    phMat(phMats).strength = 1: phMat(phMats).alpha = 1: phMat(phMats).cutoff = .5
+    phMat(phMats).bumps = 1: phMat(phMats).shades = 1: phMat(phMats).metres = 1
+    phMatName(phMats) = ""
     phMaterial& = phMats
     phMats = phMats + 1
 END FUNCTION
@@ -31,12 +34,174 @@ END SUB
 
 'Makes a material glow.
 SUB phGlow (m AS LONG, r AS SINGLE, g AS SINGLE, b AS SINGLE)
-    phMat(m).er = r: phMat(m).eg = g: phMat(m).eb = b
+    phMat(m).er = r: phMat(m).eg = g: phMat(m).eb = b: phMat(m).strength = 1
 END SUB
 
 'Lets the seasons change a green material. red is how much of it turns red in autumn: 0 for grass, 1 for leaves.
 SUB phLeafy (m AS LONG, red AS SINGLE)
     phMat(m).leafy = red + .0001
+END SUB
+
+'A material with a name, to find it again. If there is one with this name already, it's that one, as it is.
+FUNCTION phNamed& (what AS STRING, r AS SINGLE, g AS SINGLE, b AS SINGLE, rough AS SINGLE, metal AS SINGLE)
+    DIM m AS LONG
+    m = phFindMaterial&(what)
+    IF m < 0 THEN m = phMaterial&(r, g, b, rough, metal): phMatName(m) = what
+    phNamed& = m
+END FUNCTION
+
+FUNCTION phFindMaterial& (what AS STRING) 'or -1
+    DIM m AS LONG
+    phFindMaterial& = -1
+    FOR m = 0 TO phMats - 1
+        IF phMatName(m) = what THEN phFindMaterial& = m: EXIT FUNCTION
+    NEXT
+END FUNCTION
+
+'Lets a material be seen through. PH_BLEND: alpha of it is there, from 0 to 1. PH_CUTOUT: only where alpha is more than
+'cutoff, for pictures with holes in them. PH_SOLID: not at all. Unlike phGlass& it doesn't bend light.
+SUB phSheer (m AS LONG, how AS LONG, alpha AS SINGLE, cutoff AS SINGLE)
+    phMat(m).sheer = how: phMat(m).alpha = alpha: phMat(m).cutoff = cutoff
+    phMore m
+END SUB
+
+'Reads a picture (.png, .jpg, .bmp ...) for materials and returns its number, always the same for the same file. Is 0 if it
+'can't, or if there are 32 on materials already.
+FUNCTION phPicture& (file AS STRING)
+    DIM AS LONG i, k, n, w, h, m
+    FOR i = 1 TO phImages
+        IF phImageName(i) = file THEN phPicture& = i: EXIT FUNCTION
+    NEXT
+    IF _FILEEXISTS(file) = 0 THEN EXIT FUNCTION
+    n = phImages + 1
+    IF n > UBOUND(phImage) THEN 'instead of one which no material has any more
+        FOR n = UBOUND(phImage) TO 1 STEP -1
+            FOR m = 0 TO phMats - 1
+                FOR i = PH_COLORS TO PH_GLOW
+                    IF phPictureOf&(m, i) = n THEN EXIT FOR
+                NEXT
+                IF i <= PH_GLOW THEN EXIT FOR
+            NEXT
+            IF m >= phMats THEN EXIT FOR
+        NEXT
+        IF n = 0 THEN EXIT FUNCTION
+    END IF
+    i = _LOADIMAGE(file, 32)
+    IF i >= -1 THEN EXIT FUNCTION
+    DO 'smaller by halves, so no pixel is lost
+        w = _WIDTH(i): h = _HEIGHT(i)
+        IF w = PH_PICTURE AND h = PH_PICTURE THEN EXIT DO
+        IF w > PH_PICTURE * 2 THEN w = w \ 2 ELSE w = PH_PICTURE
+        IF h > PH_PICTURE * 2 THEN h = h \ 2 ELSE h = PH_PICTURE
+        k = _NEWIMAGE(w, h, 32)
+        _DONTBLEND i: _DONTBLEND k
+        _PUTIMAGE (0, 0)-(w - 1, h - 1), i, k, , _SMOOTH
+        _FREEIMAGE i: i = k
+    LOOP
+    k = phImage(n): phImage(n) = i: phImageName(n) = file: phImages = _MAX(phImages, n): phImagesSerial = phImagesSerial + 1
+    IF k < -1 THEN _FREEIMAGE k
+    phPicture& = n
+END FUNCTION
+
+'Puts a picture on a material, or takes it away if picture is 0. what it says:
+'  PH_COLORS   the color, which is multiplied by the material's, and by its alpha how much of it is there
+'  PH_BUMPS    bumps: a normal map, with green up
+'  PH_SURFACE  green how rough and blue how metal, multiplied by the material's
+'  PH_SHADE    red how much of the light around gets there
+'  PH_GLOW     the color it glows in, multiplied by phGlow's
+SUB phPictureOn (m AS LONG, what AS LONG, picture AS LONG)
+    SELECT CASE what
+        CASE PH_COLORS: phMat(m).colors = picture
+        CASE PH_BUMPS: phMat(m).normals = picture
+        CASE PH_SURFACE: phMat(m).surface = picture
+        CASE PH_SHADE: phMat(m).shade = picture
+        CASE PH_GLOW: phMat(m).glow = picture
+    END SELECT
+    phMore m
+END SUB
+
+FUNCTION phPictureOf& (m AS LONG, what AS LONG)
+    SELECT CASE what
+        CASE PH_COLORS: phPictureOf& = phMat(m).colors
+        CASE PH_BUMPS: phPictureOf& = phMat(m).normals
+        CASE PH_SURFACE: phPictureOf& = phMat(m).surface
+        CASE PH_SHADE: phPictureOf& = phMat(m).shade
+        CASE PH_GLOW: phPictureOf& = phMat(m).glow
+    END SELECT
+END FUNCTION
+
+'How many metres a material's pictures are wide and high, how deep their bumps are and how dark their shade, 1 as they are.
+SUB phPicturesAre (m AS LONG, metres AS SINGLE, bumps AS SINGLE, shades AS SINGLE)
+    phMat(m).metres = _MAX(metres, .01): phMat(m).bumps = bumps: phMat(m).shades = shades
+END SUB
+
+SUB phMore (m AS LONG)
+    phMat(m).more = 0: IF phKindOf&(m) AND 24 THEN phMat(m).more = 1
+END SUB
+
+'What a material makes of the things which have it: 2 glass, 8 can be seen through, 16 they need places on pictures
+FUNCTION phKindOf& (m AS LONG)
+    DIM k AS LONG
+    IF phMat(m).glass > 0 THEN k = 2 ELSE IF phMat(m).sheer > 0 THEN k = 8
+    IF phMat(m).colors + phMat(m).normals + phMat(m).surface + phMat(m).shade + phMat(m).glow > 0 THEN k = k + 16
+    phKindOf& = k
+END FUNCTION
+
+'After changes of materials: shows them without phBuild, at once. Is true if the scene needs phBuild all the same, because
+'one has become glass, can be seen through or has got pictures, and wasn't so before, or the other way around.
+FUNCTION phRepaint&
+    DIM m AS LONG
+    FOR m = 0 TO phMats - 1
+        phMore m
+        IF phKindOf&(m) <> phMatKind(m) THEN phRepaint& = -1
+    NEXT
+    phMatsNew = -1
+END FUNCTION
+
+'Makes a material one of these, but leaves its pictures, its name and what the seasons do with it. The metals are as bright
+'as measured. Which is which: phPresetName$, 1 to PH_PRESETS. They come from BASV's material editor, Copyright (c) 2026
+'Matthew Adam Motsinger.
+SUB phPreset (m AS LONG, which AS LONG)
+    DIM k AS LONG
+    phMat(m).glass = 0: phMat(m).checker = 0: phGlow m, 0, 0, 0
+    phMat(m).alpha = 1: phMat(m).sheer = PH_SOLID: phMat(m).cutoff = .5: phMat(m).bumps = 1: phMat(m).shades = 1
+    k = -(which < 6)
+    SELECT CASE which
+        CASE 1: phLook m, 1, .766, .336, .25, k 'gold
+        CASE 2: phLook m, .955, .638, .538, .3, k 'copper
+        CASE 3: phLook m, .56, .57, .58, .45, k 'iron
+        CASE 4: phLook m, .913, .922, .924, .35, k 'aluminium
+        CASE 5: phLook m, .55, .556, .554, .08, k 'chrome
+        CASE 6: phLook m, .55, .04, .03, .35, k 'red paint on metal
+        CASE 7: phLook m, .8, .8, .8, .2, k 'white plastic
+        CASE 8: phLook m, .03, .03, .03, .9, k 'black rubber
+        CASE 9: phLook m, .6, .38, .29, .5, k 'skin
+        CASE 10: phLook m, .83, .79, .75, .2, k 'marble
+        CASE 11: phLook m, .25, .55, .33, .15, k 'jade
+        CASE 12: phLook m, .9, .75, .45, .35, k 'wax
+        CASE 13: phLook m, .9, .95, 1, .05, k: phMat(m).alpha = .25: phMat(m).sheer = PH_BLEND 'a pane of glass
+        CASE 14: phLook m, .05, .05, .05, .6, k: phGlow m, 1, .35, .05: phMat(m).strength = 1.2 'embers
+    END SELECT
+    phMore m
+END SUB
+
+FUNCTION phShort$ (v AS SINGLE) 'a number as text, with three digits behind its point at most
+    DIM s$, n AS LONG
+    n = CLNG(ABS(v) * 1000): s$ = LTRIM$(STR$(n \ 1000))
+    IF n MOD 1000 THEN
+        s$ = s$ + "." + RIGHT$("00" + LTRIM$(STR$(n MOD 1000)), 3)
+        DO WHILE RIGHT$(s$, 1) = "0": s$ = LEFT$(s$, LEN(s$) - 1): LOOP
+    END IF
+    IF v < 0 AND n > 0 THEN s$ = "-" + s$
+    phShort$ = s$
+END FUNCTION
+
+FUNCTION phPresetName$ (which AS LONG)
+    phPresetName$ = _TRIM$(MID$("gold         copper       iron         aluminium    chrome       painted metalwhite plasticblack rubber skin         marble       jade         wax          glass pane   glowing", which * 13 - 12, 13))
+END FUNCTION
+
+SUB phLook (m AS LONG, r AS SINGLE, g AS SINGLE, b AS SINGLE, rough AS SINGLE, metal AS SINGLE) 'with colors as light adds up
+    phMat(m).r = r ^ (1 / 2.2): phMat(m).g = g ^ (1 / 2.2): phMat(m).b = b ^ (1 / 2.2): phMat(m).rough = rough: phMat(m).metal = metal
 END SUB
 
 'How many of its leaves a tree has lost by this season: 0 none to 3 all. own is a number from 0 to 1 of each tree's own.
@@ -206,7 +371,7 @@ END SUB
 SUB phBounds (i AS LONG, t AS LONG)
     DIM k AS LONG
     $CHECKING:OFF
-    phThing(t).kind = CLNG(phThing(t).kind) AND 5 'without glass, which is added again below
+    phThing(t).kind = CLNG(phThing(t).kind) AND 5 'the rest comes from its material, below
     IF (CLNG(phThing(t).kind) AND 1) = 0 THEN
         phLo(i, 0) = phThing(t).ax + _MIN(0, _MIN(phThing(t).bx, phThing(t).cx)): phHi(i, 0) = phThing(t).ax + _MAX(0, _MAX(phThing(t).bx, phThing(t).cx))
         phLo(i, 1) = phThing(t).ay + _MIN(0, _MIN(phThing(t).by, phThing(t).cy)): phHi(i, 1) = phThing(t).ay + _MAX(0, _MAX(phThing(t).by, phThing(t).cy))
@@ -216,7 +381,7 @@ SUB phBounds (i AS LONG, t AS LONG)
         phLo(i, 1) = phThing(t).ay - phThing(t).bx: phHi(i, 1) = phThing(t).ay + phThing(t).bx
         phLo(i, 2) = phThing(t).az - phThing(t).bx: phHi(i, 2) = phThing(t).az + phThing(t).bx
     END IF
-    IF phMat(phThing(t).mat).glass > 0 THEN phThing(t).kind = phThing(t).kind + 2
+    phThing(t).kind = phThing(t).kind + (phKindOf&(CLNG(phThing(t).mat)) AND 10)
     FOR k = 0 TO 2: phMid(i, k) = (phLo(i, k) + phHi(i, k)) / 2: NEXT
     $CHECKING:ON
 END SUB
@@ -229,6 +394,11 @@ SUB phBuild
     'this runs to its end without stopping for SUB _GL, which is many times faster
     $CHECKING:OFF
 
+    phSheers = 0
+    FOR i = 0 TO phMats - 1
+        phMore i
+        phMatKind(i) = phKindOf&(i): IF phMatKind(i) AND 8 THEN phSheers = 1
+    NEXT
     n = phThings + phCopies
     REDIM AS SINGLE phLo(n, 2), phHi(n, 2), phMid(n, 2)
     REDIM phOrder(n) AS LONG
@@ -236,6 +406,7 @@ SUB phBuild
     FOR i = 0 TO phThings - 1
         phOrder(i) = i
         phBounds i, i
+        IF phMatKind(phThing(i).mat) AND 16 THEN phMap phThing(i), 1, 1, 1, 0
     NEXT
     total = phThings
     FOR i = 0 TO phCopies - 1 'a copy counts as one thing, in a box around it
@@ -264,14 +435,14 @@ SUB phBuild
     'Characters have branches of their own, as their boxes change in each frame. First comes what stands still.
     l = 0
     FOR i = 0 TO phThings - 1
-        IF phThing(i).kind < 4 THEN phOrder(l) = i: l = l + 1
+        IF (CLNG(phThing(i).kind) AND 4) = 0 THEN phOrder(l) = i: l = l + 1
     NEXT
     FOR i = 0 TO phCopies - 1: phOrder(l) = phThings + i: l = l + 1: NEXT
     still = l
     FOR k = 0 TO phActors - 1
         phActor(k).firstThing = l
         FOR i = 0 TO phThings - 1
-            IF phThing(i).kind >= 4 AND phThing(i).ny0 = k THEN phOrder(l) = i: l = l + 1
+            IF (CLNG(phThing(i).kind) AND 4) <> 0 AND phThing(i).ny0 = k THEN phOrder(l) = i: l = l + 1
         NEXT
         phActor(k).things = l - phActor(k).firstThing
     NEXT
@@ -395,6 +566,56 @@ SUB phBranch (a AS LONG, b AS LONG, node AS LONG, sp AS LONG)
     $CHECKING:ON
 END SUB
 
+'Gives the corners of a triangle their places on its material's pictures: how far to the right and up they are, in metres,
+'when it's looked at straight from its front. Small and round pieces are looked at from one of six sides, so they fit together.
+'fx, fy and fz: how much bigger it will be. The two numbers of a corner become one, as a SINGLE's bits: see trace.glsl.
+SUB phMap (t AS phThingType, fx AS SINGLE, fy AS SINGLE, fz AS SINGLE, turned AS SINGLE)
+    STATIC bits AS _MEM, ready AS LONG
+    DIM AS SINGLE bx, by, bz, cx, cy, cz, nx, ny, nz, l, rx, ry, rz, ux, uy, uz, u(2), v(2), du, dv
+    DIM AS LONG i
+    DIM n AS _UNSIGNED _INTEGER64
+    $CHECKING:OFF
+    IF CLNG(t.kind) AND 1 THEN t.cy = _D2R(turned): EXIT SUB
+    IF t.smooth > 1 OR t.pad0 >= 1 THEN EXIT SUB 'it has them already, or colors of its own
+    IF ready = 0 THEN bits = _MEM(phBitsOf): ready = -1
+    bx = t.bx * fx: by = t.by * fy: bz = t.bz * fz: cx = t.cx * fx: cy = t.cy * fy: cz = t.cz * fz
+    nx = by * cz - bz * cy: ny = bz * cx - bx * cz: nz = bx * cy - by * cx
+    l = SQR(nx * nx + ny * ny + nz * nz): IF l < 1E-12 THEN EXIT SUB
+    nx = nx / l: ny = ny / l: nz = nz / l
+    IF t.smooth > 0 THEN 'its corners know better where its front is
+        IF nx * t.nx0 + ny * t.ny0 + nz * t.nz0 < 0 AND (CLNG(t.kind) AND 4) = 0 THEN nx = -nx: ny = -ny: nz = -nz
+    END IF
+    IF t.smooth > 0 OR _MAX(bx * bx + by * by + bz * bz, cx * cx + cy * cy + cz * cz) < 1 THEN
+        IF ABS(nz) >= ABS(nx) AND ABS(nz) >= ABS(ny) THEN
+            nx = 0: ny = 0: nz = SGN(nz)
+        ELSEIF ABS(nx) > ABS(ny) THEN
+            nx = SGN(nx): ny = 0: nz = 0
+        ELSE
+            nx = 0: ny = SGN(ny): nz = 0
+        END IF
+    END IF
+    IF ABS(nz) > .95 THEN 'from above or below
+        l = SQR(1 - nx * nx): rx = l: ry = -nx * ny / l: rz = -nx * nz / l
+        IF nz < 0 THEN rx = -rx: ry = -ry: rz = -rz
+    ELSE
+        l = SQR(nx * nx + ny * ny): rx = -ny / l: ry = nx / l: rz = 0
+    END IF
+    ux = ny * rz - nz * ry: uy = nz * rx - nx * rz: uz = nx * ry - ny * rx
+    u(0) = t.ax * fx * rx + t.ay * fy * ry + t.az * fz * rz: v(0) = t.ax * fx * ux + t.ay * fy * uy + t.az * fz * uz
+    u(1) = u(0) + bx * rx + by * ry + bz * rz: v(1) = v(0) + bx * ux + by * uy + bz * uz
+    u(2) = u(0) + cx * rx + cy * ry + cz * rz: v(2) = v(0) + cx * ux + cy * uy + cz * uz
+    'no more than 65 metres fit in. 32 to the side is the same place for pictures of 1, 2, 4 metres and so on
+    du = INT(_MIN(u(0), _MIN(u(1), u(2))) / 32) * 32: dv = INT(_MIN(v(0), _MIN(v(1), v(2))) / 32) * 32
+    FOR i = 0 TO 2
+        n = CLNG(_MIN(v(i) - dv, 65) * 1000) * 65536&& + CLNG(_MIN(u(i) - du, 65) * 1000)
+        IF n < 2130706432 THEN phBitsOf = n + 8388608 ELSE phBitsOf = n + 25165824 'never one of the bits which are no number
+        l = _MEMGET(bits, bits.OFFSET, SINGLE)
+        IF i = 0 THEN t.pad0 = l ELSE IF i = 1 THEN t.pad1 = l ELSE t.pad2 = l
+    NEXT
+    t.smooth = t.smooth + 2
+    $CHECKING:ON
+END SUB
+
 SUB phLampAt (i AS LONG, l AS phLampType)
     phLamp(i * 4) = l.x: phLamp(i * 4 + 1) = l.y: phLamp(i * 4 + 2) = l.z: phLamp(i * 4 + 3) = l.radius
     phLampLight(i * 4) = l.r: phLampLight(i * 4 + 1) = l.g: phLampLight(i * 4 + 2) = l.b
@@ -402,7 +623,7 @@ END SUB
 
 'Turns and moves the things of a copy into phSorted from own on, and its tree into phNode, where node is its root.
 SUB phPlaceCopy (copy AS LONG, node AS LONG, own AS LONG, lamps AS LONG)
-    DIM AS LONG o, i, k, q, from, at, above, first, count, lamp
+    DIM AS LONG o, i, k, q, from, at, above, first, count, lamp, kind
     DIM AS SINGLE s, c, size, x, y, z, lx, ly, lz, hx, hy, hz, hue, fx, fy, fz, rise
     DIM t AS phThingType, l AS phLampType
     $CHECKING:OFF
@@ -425,11 +646,13 @@ SUB phPlaceCopy (copy AS LONG, node AS LONG, own AS LONG, lamps AS LONG)
     from = phKit(o).firstThing
     FOR i = 0 TO phKit(o).things - 1
         t = phObThing(from + i)
+        kind = phMatKind(t.mat): t.kind = (CLNG(t.kind) AND 5) + (kind AND 10)
+        IF kind AND 16 THEN phMap t, fx, fy, fz, phSpot(copy).turned
         lx = t.ax * fx: ly = t.ay * fy: t.ax = x + lx * c + ly * s: t.ay = y - lx * s + ly * c: t.az = z + t.az * fz + ly * rise
         IF (CLNG(t.kind) AND 1) = 0 THEN
             lx = t.bx * fx: ly = t.by * fy: t.bx = lx * c + ly * s: t.by = ly * c - lx * s: t.bz = t.bz * fz + ly * rise
             lx = t.cx * fx: ly = t.cy * fy: t.cx = lx * c + ly * s: t.cy = ly * c - lx * s: t.cz = t.cz * fz + ly * rise
-            IF t.smooth > 0 THEN 'the shader makes them as long as they must be
+            IF t.smooth = 1 OR t.smooth = 3 THEN 'the shader makes them as long as they must be
                 lz = t.nz0 / fz: lx = t.nx0 / fx: ly = t.ny0 / fy - lz * rise: t.nx0 = lx * c + ly * s: t.ny0 = ly * c - lx * s: t.nz0 = lz
                 lz = t.nz1 / fz: lx = t.nx1 / fx: ly = t.ny1 / fy - lz * rise: t.nx1 = lx * c + ly * s: t.ny1 = ly * c - lx * s: t.nz1 = lz
                 lz = t.nz2 / fz: lx = t.nx2 / fx: ly = t.ny2 / fy - lz * rise: t.nx2 = lx * c + ly * s: t.ny2 = ly * c - lx * s: t.nz2 = lz
@@ -608,7 +831,7 @@ FUNCTION phTouch& (x AS SINGLE, y AS SINGLE, z AS SINGLE, r AS SINGLE, nx AS SIN
             _CONTINUE
         END IF
         FOR i = i TO i + phNode(k).count - 1
-            IF phSorted(i).kind >= 4 THEN _CONTINUE
+            IF CLNG(phSorted(i).kind) AND 4 THEN _CONTINUE
             px = x - phSorted(i).ax: py = y - phSorted(i).ay: pz = z - phSorted(i).az
             IF CLNG(phSorted(i).kind) AND 1 THEN
                 IF phMat(phSorted(i).mat).leafy > .5 THEN _CONTINUE
@@ -641,6 +864,60 @@ FUNCTION phTouch& (x AS SINGLE, y AS SINGLE, z AS SINGLE, r AS SINGLE, nx AS SIN
     deep = r - near
     phTouch& = deep > 0
     $CHECKING:ON
+END FUNCTION
+
+'The material of what a ray meets first, or -1 if there is nothing as near as far. Then far says how far it is.
+'dx, dy, dz: where the ray goes, 1 long. The landscape doesn't count, for that there is phPick&.
+FUNCTION phMaterialAt& (x AS SINGLE, y AS SINGLE, z AS SINGLE, dx AS SINGLE, dy AS SINGLE, dz AS SINGLE, far AS SINGLE)
+    DIM AS LONG i, k, sp, waiting(127), found
+    DIM AS SINGLE px, py, pz, ax, ay, az, a, b
+    found = -1
+    ax = dx: ay = dy: az = dz
+    IF ABS(ax) < 1E-9 THEN ax = 1E-9
+    IF ABS(ay) < 1E-9 THEN ay = 1E-9
+    IF ABS(az) < 1E-9 THEN az = 1E-9
+    $CHECKING:OFF
+    sp = SGN(phNodes)
+    DO WHILE sp
+        sp = sp - 1: k = waiting(sp)
+        px = (phNode(k).lx - x) / ax: py = (phNode(k).hx - x) / ax: a = _MAX(_MIN(px, py), 0): b = _MIN(_MAX(px, py), far)
+        px = (phNode(k).ly - y) / ay: py = (phNode(k).hy - y) / ay: a = _MAX(_MIN(px, py), a): b = _MIN(_MAX(px, py), b)
+        px = (phNode(k).lz - z) / az: py = (phNode(k).hz - z) / az: a = _MAX(_MIN(px, py), a): b = _MIN(_MAX(px, py), b)
+        IF a > b THEN _CONTINUE
+        i = phNode(k).first
+        IF phNode(k).count = 0 THEN
+            IF sp < 126 THEN waiting(sp) = i: waiting(sp + 1) = i + 1: sp = sp + 2
+            _CONTINUE
+        END IF
+        FOR i = i TO i + phNode(k).count - 1
+            IF CLNG(phSorted(i).kind) AND 4 THEN _CONTINUE
+            IF CLNG(phSorted(i).kind) AND 1 THEN
+                px = phSorted(i).ax - x: py = phSorted(i).ay - y: pz = phSorted(i).az - z
+                a = px * dx + py * dy + pz * dz: b = phSorted(i).bx ^ 2 - px * px - py * py - pz * pz + a * a
+                IF b < 0 THEN _CONTINUE
+                a = a - SQR(b): IF a > 0 AND a < far THEN far = a: found = phSorted(i).mat
+            ELSEIF phMeets&(phSorted(i).ax - x, phSorted(i).ay - y, phSorted(i).az - z, phSorted(i).bx, phSorted(i).by, phSorted(i).bz, phSorted(i).cx, phSorted(i).cy, phSorted(i).cz, dx, dy, dz, far) THEN
+                found = phSorted(i).mat
+            END IF
+        NEXT
+    LOOP
+    $CHECKING:ON
+    $IF PH_MODELS = DEFINED THEN
+        IF phActing THEN phMovingAt x, y, z, dx, dy, dz, far, found
+    $END IF
+    phMaterialAt& = found
+END FUNCTION
+
+'Does a ray from 0, 0, 0 meet the triangle a, a + b, a + c before far?
+FUNCTION phMeets& (ax AS SINGLE, ay AS SINGLE, az AS SINGLE, bx AS SINGLE, by AS SINGLE, bz AS SINGLE, cx AS SINGLE, cy AS SINGLE, cz AS SINGLE, dx AS SINGLE, dy AS SINGLE, dz AS SINGLE, far AS SINGLE)
+    DIM AS SINGLE px, py, pz, d, u, v, t
+    px = dy * cz - dz * cy: py = dz * cx - dx * cz: pz = dx * cy - dy * cx
+    d = bx * px + by * py + bz * pz: IF ABS(d) < 1E-12 THEN EXIT FUNCTION
+    u = -(ax * px + ay * py + az * pz) / d: IF u < 0 OR u > 1 THEN EXIT FUNCTION
+    px = az * by - ay * bz: py = ax * bz - az * bx: pz = ay * bx - ax * by
+    v = (dx * px + dy * py + dz * pz) / d: IF v < 0 OR u + v > 1 THEN EXIT FUNCTION
+    t = (cx * px + cy * py + cz * pz) / d
+    IF t > 0 AND t < far THEN far = t: phMeets& = -1
 END FUNCTION
 
 FUNCTION phKey (k AS STRING)
@@ -853,7 +1130,7 @@ END SUB
 SUB phDraw STATIC
     DIM AS LONG started, frame, w, h, tw, th, oldTw, oldTh, i, now, before, still, changed, steps, src, dst, cloudNow, cloudOld, marchW, marchH, moving, serial, haveCloud, oldMode, metal, wasMetal, hasLand, other
     DIM AS _UNSIGNED LONG fbo, vao, pTrans, pMulti, pView, pProbe, pShape, pDetail, pWeather, pShadow, pSky, pMarch, pTemporal, pTrace, pDemod, pAtrous, pFinal
-    DIM AS _UNSIGNED LONG tTrans, tMulti, tView, tProbe, tShape, tDetail, tWeather, tShadow, tSky, tMarch, tCloud(1), tAccum(1), tGuide(1), tAlbedo(1), tBlur(1), tForm, tShare(10), buf(3), tbo(3), three(2)
+    DIM AS _UNSIGNED LONG tPictures, tTrans, tMulti, tView, tProbe, tShape, tDetail, tWeather, tShadow, tSky, tMarch, tCloud(1), tAccum(1), tGuide(1), tAlbedo(1), tBlur(1), tForm, tShare(10), buf(3), tbo(3), three(2)
     DIM v(3) AS LONG
     DIM nothing AS _OFFSET
     DIM AS DOUBLE last, clock, seconds, drift(5)
@@ -861,7 +1138,7 @@ SUB phDraw STATIC
     DIM AS SINGLE fx, fy, fz, rx, ry, ux, uy, uz, halfW, halfH, oe(3), of(3), orr(3), ou(3), mie, strike, boltYaw, boltSeed, sinP, cosP, cloudLow, cloudTop, texel, wet
     DIM AS SINGLE glare, wasHour, wasSeason, wasWeather, wasSnow, jump
     DIM key$, oldKey$, camera$, oldCamera$, need$, airNow$, airWas$, skyNow$, skyWas$
-    DIM AS LONG newAir, newSky, newShadow, newClouds
+    DIM AS LONG newAir, newSky, newShadow, newClouds, repainted, pictured(1)
     DIM AS SINGLE mapX, mapY
 
     IF LEN(phError$) THEN EXIT SUB
@@ -1043,7 +1320,7 @@ SUB phDraw STATIC
             SELECT CASE i
                 CASE 0: _glBufferData _GL_TEXTURE_BUFFER, _MAX(phNodes, 1) * 32, _OFFSET(phNode()), _GL_STATIC_DRAW
                 CASE 1: _glBufferData _GL_TEXTURE_BUFFER, _MAX(ph.things, 1) * 96, _OFFSET(phSorted()), _GL_STATIC_DRAW
-                CASE 2: _glBufferData _GL_TEXTURE_BUFFER, _MAX(phMats, 1) * 64, _OFFSET(phMat()), _GL_STATIC_DRAW
+                CASE 2: _glBufferData _GL_TEXTURE_BUFFER, _MAX(phMats, 1) * PH_MATBYTES, _OFFSET(phMat()), _GL_STATIC_DRAW
                 CASE 3 'where triangles which move were before
                     a = 1: IF phActing THEN a = ph.things
                     _glBufferData _GL_TEXTURE_BUFFER, a * 48, nothing, _GL_DYNAMIC_DRAW
@@ -1054,8 +1331,21 @@ SUB phDraw STATIC
         IF ph.hardware THEN
             phmScene _OFFSET(phSorted()), ph.things, phMovers, _OFFSET(phWhich()), phCorners, phInfluences, _OFFSET(phMat()), _MAX(phMats, 1)
         END IF
-        phUpload = 0
+        phUpload = 0: phMatsNew = 0
     END IF
+    repainted = phMatsNew
+    IF phMatsNew THEN
+        phMatsNew = 0
+        IF ph.hardware THEN
+            phmMats _OFFSET(phMat()), _MAX(phMats, 1)
+        ELSE
+            _glBindBuffer _GL_TEXTURE_BUFFER, buf(2)
+            _glBufferData _GL_TEXTURE_BUFFER, _MAX(phMats, 1) * PH_MATBYTES, _OFFSET(phMat()), _GL_STATIC_DRAW
+            _glBindBuffer _GL_TEXTURE_BUFFER, 0
+        END IF
+    END IF
+    i = -ph.hardware
+    IF pictured(i) <> phImagesSerial THEN pictured(i) = phImagesSerial: phGivePictures tPictures: repainted = -1
     moving = 0
     $IF PH_MODELS = DEFINED THEN
         phMoveActors buf(0), buf(1), buf(3), moving
@@ -1085,6 +1375,7 @@ SUB phDraw STATIC
         IF phMarksUsed THEN cap = _MIN(cap, 24): phMarksUsed = 0
         IF phLandEdited THEN cap = _MIN(cap, 6): ph.gathered = 0: phLandEdited = 0: other = -1
     $END IF
+    IF repainted THEN cap = _MIN(cap, 6): ph.gathered = 0: other = -1
     'after a leap in time the old light is worth nothing
     jump = ABS(ph.hour - wasHour): IF jump > 12 THEN jump = 24 - jump
     jump = _MAX(_MAX(jump, ABS(ph.season - wasSeason)), _MAX(ABS(current - wasWeather), ABS(ph.snowLying - wasSnow)))
@@ -1167,6 +1458,8 @@ SUB phDraw STATIC
         _glActiveTexture _GL_TEXTURE12 + i
         _glBindTexture _GL_TEXTURE_BUFFER, tbo(i)
     NEXT
+    IF ph.hardware = 0 THEN _glActiveTexture _GL_TEXTURE5: _glBindTexture _GL_TEXTURE_2D_ARRAY, tPictures
+    ph1i "pictureTex", 5: ph1i "sheerThere", phSheers
     ph1i "nodeTex", 12: ph1i "thingTex", 13: ph1i "matTex", 14: ph1i "beforeTex", 15
     IF moving > 0 THEN i = 2 ELSE i = -moving
     ph1i "sceneMoves", i
@@ -1305,9 +1598,11 @@ SUB phDraw STATIC
         _glActiveTexture _GL_TEXTURE0 + i
         IF i > 11 THEN _glBindTexture _GL_TEXTURE_BUFFER, 0 ELSE _glBindTexture _GL_TEXTURE_2D, 0
     NEXT
+    _glActiveTexture _GL_TEXTURE5: _glBindTexture _GL_TEXTURE_2D_ARRAY, 0
     $IF PH_LAND = DEFINED THEN
-        _glActiveTexture _GL_TEXTURE4: _glBindTexture _GL_TEXTURE_BUFFER, 0: _glActiveTexture _GL_TEXTURE0
+        _glActiveTexture _GL_TEXTURE4: _glBindTexture _GL_TEXTURE_BUFFER, 0
     $END IF
+    _glActiveTexture _GL_TEXTURE0
     _glUseProgram 0
     _glBindVertexArray 0
     i = _glGetError
@@ -1347,6 +1642,36 @@ SUB phDraw STATIC
     ph4f "cloudShadowMap", mapX, mapY, 1 / 8000, -(sunUp > 0)
     ph4f "cloudLook", .8, _D2R(ph.windYaw), dark, 0
     RETURN
+END SUB
+
+'Hands all pictures of materials to the graphics card, as the layers of one texture.
+SUB phGivePictures (t AS _UNSIGNED LONG)
+    DIM AS LONG i, size
+    DIM m AS _MEM, nothing AS _OFFSET
+    IF ph.hardware THEN
+        phmPictures PH_PICTURE, phImages
+        FOR i = 1 TO phImages: m = _MEMIMAGE(phImage(i)): phmPicture i - 1, m.OFFSET: _MEMFREE m: NEXT
+        phmPicture -1, nothing
+        EXIT SUB
+    END IF
+    IF t THEN _glDeleteTextures 1, _OFFSET(t)
+    _glGenTextures 1, _OFFSET(t)
+    _glActiveTexture _GL_TEXTURE5
+    _glBindTexture _GL_TEXTURE_2D_ARRAY, t
+    size = PH_PICTURE: IF phImages = 0 THEN size = 1
+    _glTexImage3D _GL_TEXTURE_2D_ARRAY, 0, _GL_RGBA8, size, size, _MAX(phImages, 1), 0, _GL_BGRA, _GL_UNSIGNED_BYTE, nothing
+    FOR i = 1 TO phImages
+        m = _MEMIMAGE(phImage(i))
+        _glTexSubImage3D _GL_TEXTURE_2D_ARRAY, 0, 0, 0, i - 1, size, size, 1, _GL_BGRA, _GL_UNSIGNED_BYTE, m.OFFSET
+        _MEMFREE m
+    NEXT
+    _glGenerateMipmap _GL_TEXTURE_2D_ARRAY
+    _glTexParameteri _GL_TEXTURE_2D_ARRAY, _GL_TEXTURE_MIN_FILTER, _GL_LINEAR_MIPMAP_LINEAR
+    _glTexParameteri _GL_TEXTURE_2D_ARRAY, _GL_TEXTURE_MAG_FILTER, _GL_LINEAR
+    _glTexParameteri _GL_TEXTURE_2D_ARRAY, _GL_TEXTURE_WRAP_S, _GL_REPEAT
+    _glTexParameteri _GL_TEXTURE_2D_ARRAY, _GL_TEXTURE_WRAP_T, _GL_REPEAT
+    _glBindTexture _GL_TEXTURE_2D_ARRAY, 0
+    _glActiveTexture _GL_TEXTURE0
 END SUB
 
 SUB phPass 'the state all passes need
